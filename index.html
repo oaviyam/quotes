@@ -243,6 +243,14 @@
       margin-left: auto;
     }
 
+    a.ticker-link {
+      display: inline-flex;
+      color: var(--muted);
+      line-height: 0;
+    }
+
+    a.ticker-link:hover { color: var(--text); }
+
     .add-message {
       margin: 6px 0 0;
       min-height: 1em;
@@ -421,6 +429,13 @@
       const titleRow = el("div", "title-row");
       const title = el("h2");
       title.textContent = symbol;
+      const googleLink = el("a", "ticker-link");
+      googleLink.href = "https://www.google.com/search?q=" + encodeURIComponent(symbol + " stock");
+      googleLink.target = "_blank";
+      googleLink.rel = "noopener noreferrer";
+      googleLink.title = "Open " + symbol + " on Google";
+      googleLink.setAttribute("aria-label", "Open " + symbol + " on Google");
+      googleLink.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3.5 3h4V4.5H4.5V12h7.5V9H13.5v4.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm6 0H14v4.5h-1.5V5.56L7.53 10.53 6.47 9.47l4.97-4.97H9.5V3z"/></svg>';
       const deleteBtn = el("button", "danger");
       deleteBtn.type = "button";
       deleteBtn.textContent = "Delete";
@@ -429,7 +444,7 @@
       editBtn.type = "button";
       editBtn.textContent = "Edit";
       editBtn.title = "Set the price and how many shares you bought. Leave both blank to follow only.";
-      titleRow.append(title, editBtn, deleteBtn);
+      titleRow.append(title, googleLink, editBtn, deleteBtn);
       const company = el("p", "company");
       titleWrap.append(titleRow, company);
       const pill = el("span", "pill");
