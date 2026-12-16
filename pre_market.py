@@ -571,8 +571,18 @@ async def events(request):
     return response
 
 
+FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+    "<rect width='32' height='32' rx='7' fill='#121820'/>"
+    "<path d='M4 22 10 16 15 18 28 8v18H4Z' fill='#1fad6b' fill-opacity='.28'/>"
+    "<path d='M4 22 10 16 15 18 28 8' fill='none' stroke='#1fad6b' "
+    "stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/>"
+    "</svg>"
+)
+
+
 async def favicon(_request):
-    return web.Response(status=204)
+    return web.Response(body=FAVICON_SVG, content_type="image/svg+xml")
 
 
 def json_error(message, status):
