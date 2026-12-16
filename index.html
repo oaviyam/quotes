@@ -222,6 +222,8 @@
       font-size: 12px;
     }
 
+    .file-input { display: none; }
+
     select {
       font: inherit;
       color: var(--text);
@@ -347,6 +349,9 @@
               <option value="today">Today</option>
             </select>
           </label>
+          <button type="button" id="download-board">Download</button>
+          <button type="button" id="upload-board">Upload</button>
+          <input id="upload-file" class="file-input" type="file" accept="application/json,.json" aria-label="Board file">
         </div>
         <p id="add-message" class="add-message"></p>
       </div>
@@ -1179,6 +1184,159 @@
       }
     }
 
+    const SORTS = ["added", "earnings", "losing", "today"];
+
+    function holdingsFromBuys(buys) {
+      const holdings = {};
+      for (const symbol of Object.keys(buys || {})) {
+        const position = buys[symbol];
+        if (!position || !finite(position.price) || position.price <= 0) continue;
+        const item = { price: position.price };
+        if (finite(position.shares) && position.shares > 0) item.shares = position.shares;
+        holdings[symbol] = item;
+      }
+      return holdings;
+    }
+
+    function parseBoardFile(data) {
+      if (!data || typeof data !== "object" || !Array.isArray(data.symbols)) {
+        throw new Error("This file has no ticker list");
+      }
+      const symbols = [];
+      for (const item of data.symbols) {
+        const symbol = String(item || "").trim().toUpperCase();
+        if (!SYMBOL_RE.test(symbol)) throw new Error("Ticker list has an invalid symbol");
+        if (!symbols.includes(symbol)) symbols.push(symbol);
+      }
+      const raw = data.holdings || data.buys || {};
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("Holdings must list each ticker");
+      }
+      const buys = {};
+      for (const symbol of symbols) {
+        const position = raw[symbol];
+        if (position == null || position === "") continue;
+        const price = Number(typeof position === "object" ? position.price : position);
+        if (!Number.isFinite(price) || price <= 0) throw new Error(symbol + " needs a buy price above 0");
+        let shares = null;
+        if (typeof position === "object" && position.shares != null && position.shares !== "") {
+          shares = Number(position.shares);
+          if (!Number.isFinite(shares) || shares <= 0) throw new Error(symbol + " needs a share count above 0");
+        }
+        buys[symbol] = { price: price, shares: shares };
+      }
+      const sort = SORTS.includes(data.sort) ? data.sort : null;
+      return { symbols: symbols, buys: buys, sort: sort };
+    }
+
+    function applySort(sort) {
+      if (!SORTS.includes(sort)) return;
+      sortSelect.value = sort;
+      localStorage.setItem("pre-market-sort", sort);
+    }
+
+    async function currentBoardFile() {
+      const sort = sortSelect.value || "added";
+      if (pagesMode) {
+        return {
+          symbols: clientBoard.symbols.slice(),
+          holdings: holdingsFromBuys(clientBoard.buys),
+          sort: sort,
+        };
+      }
+      const response = await fetch("/api/board");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not read the board");
+      return {
+        symbols: body.symbols || [],
+        holdings: body.holdings || {},
+        sort: sort,
+      };
+    }
+
+    function downloadJson(payload) {
+      const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const day = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = "pre-market-board-" + day + ".json";
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function paintUploaded(board) {
+      const bySymbol = new Map((latest && latest.quotes || []).map((quote) => [quote.symbol, quote]));
+      const quotes = board.symbols.map((symbol) => {
+        const position = board.buys[symbol] || {};
+        const quote = bySymbol.get(symbol) || {
+          symbol: symbol,
+          company: "",
+          market_status: "—",
+          session: "closed",
+          recording: false,
+          price: null,
+          close: null,
+          baseline: "close",
+          delta: null,
+          delta_pct: null,
+          as_of: "",
+          points: [],
+          error: null,
+        };
+        quote.buy = finite(position.price) ? position.price : null;
+        quote.shares = finite(position.shares) ? position.shares : null;
+        return quote;
+      });
+      const data = latest ? Object.assign({}, latest, { quotes: quotes }) : {
+        interval: 5,
+        started_at: Date.now() / 1000,
+        server_time: Date.now() / 1000,
+        quotes: quotes,
+      };
+      render(data);
+    }
+
+    async function uploadBoardFile(file) {
+      const text = (await file.text()).replace(/^\uFEFF/, "");
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (error) {
+        throw new Error("This file is not a board file");
+      }
+      const board = parseBoardFile(data);
+      if (!window.confirm("Replace the ticker list and holdings with this file?")) return;
+      if (pagesMode) {
+        const kept = new Set(board.symbols);
+        for (const symbol of Object.keys(clientHistory)) {
+          if (kept.has(symbol)) continue;
+          delete clientHistory[symbol];
+          delete clientLatest[symbol];
+          delete clientOpens[symbol];
+        }
+        clientBoard = { symbols: board.symbols, buys: board.buys };
+        saveClientBoard();
+        if (board.sort) applySort(board.sort);
+        await refreshClient();
+      } else {
+        const response = await fetch("/api/board", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            symbols: board.symbols,
+            holdings: holdingsFromBuys(board.buys),
+          }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || "Could not save the board");
+        if (board.sort) applySort(board.sort);
+        paintUploaded(board);
+      }
+      const count = board.symbols.length;
+      setAddMessage("Loaded " + count + (count === 1 ? " ticker" : " tickers"));
+    }
+
     const sortSelect = document.getElementById("sort-mode");
     const savedSort = localStorage.getItem("pre-market-sort");
     if (savedSort && sortSelect.querySelector('option[value="' + savedSort + '"]')) {
@@ -1187,6 +1345,32 @@
     sortSelect.addEventListener("change", () => {
       localStorage.setItem("pre-market-sort", sortSelect.value);
       if (latest) render(latest);
+    });
+
+    document.getElementById("download-board").addEventListener("click", async () => {
+      try {
+        const payload = await currentBoardFile();
+        downloadJson(payload);
+        const count = payload.symbols.length;
+        setAddMessage("Downloaded " + count + (count === 1 ? " ticker" : " tickers"));
+      } catch (error) {
+        setAddMessage(error.message);
+      }
+    });
+
+    const uploadInput = document.getElementById("upload-file");
+    document.getElementById("upload-board").addEventListener("click", () => {
+      uploadInput.value = "";
+      uploadInput.click();
+    });
+    uploadInput.addEventListener("change", async () => {
+      const file = uploadInput.files && uploadInput.files[0];
+      if (!file) return;
+      try {
+        await uploadBoardFile(file);
+      } catch (error) {
+        setAddMessage(error.message);
+      }
     });
 
     window.addEventListener("resize", () => {
