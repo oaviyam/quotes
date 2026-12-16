@@ -280,6 +280,113 @@ def place_close_anchor(history, close, started_at):
     history.insert(0, {"t": started_at, "p": close, "anchor": True})
 
 
+def board_document(symbols, buys):
+    """Ticker list plus the holdings saved for those tickers."""
+    holdings = {}
+    for symbol in symbols:
+        position = buys.get(symbol)
+        if not position:
+            continue
+        item = {"price": position["price"]}
+        if position.get("shares") is not None:
+            item["shares"] = position["shares"]
+        holdings[symbol] = item
+    return {"symbols": list(symbols), "holdings": holdings}
+
+
+def parse_uploaded_position(value):
+    if isinstance(value, dict):
+        price = to_float(value.get("price"))
+        raw_shares = value.get("shares")
+        shares_blank = raw_shares is None or raw_shares == ""
+        shares = None
+        if not shares_blank:
+            shares = to_float(raw_shares)
+            if shares is None or shares <= 0:
+                return None, "needs a share count above 0"
+    else:
+        price = to_float(value)
+        shares = None
+    if price is None or price <= 0:
+        return None, "needs a buy price above 0"
+    return {"price": price, "shares": shares}, None
+
+
+def parse_uploaded_board(body):
+    raw_symbols = body.get("symbols")
+    if not isinstance(raw_symbols, list):
+        return None, "This file has no ticker list"
+    symbols = []
+    for item in raw_symbols:
+        symbol = normalize_symbol(item if isinstance(item, str) else "")
+        if symbol is None:
+            return None, "Ticker list has an invalid symbol"
+        if symbol not in symbols:
+            symbols.append(symbol)
+    raw_holdings = body.get("holdings")
+    if raw_holdings is None:
+        raw_holdings = body.get("buys") or {}
+    if not isinstance(raw_holdings, dict):
+        return None, "Holdings must list each ticker"
+    allowed = set(symbols)
+    buys = {}
+    for key, value in raw_holdings.items():
+        symbol = normalize_symbol(str(key))
+        if symbol is None or symbol not in allowed or value is None:
+            continue
+        position, error = parse_uploaded_position(value)
+        if error:
+            return None, f"{symbol} {error}"
+        buys[symbol] = position
+    return (symbols, buys), None
+
+
+def republish(state):
+    """Push the current list and holdings without waiting for the next quote."""
+    now = time.time()
+    quotes = []
+    for symbol in state.symbols:
+        history = state.history.setdefault(symbol, [])
+        latest = state.latest.get(symbol) or {}
+        locked = state.close_at_start.get(symbol) or {}
+        display_close = locked.get("price", latest.get("close"))
+        price = latest.get("price")
+        delta = None
+        delta_pct = None
+        if price is not None and display_close not in (None, 0):
+            delta = price - display_close
+            delta_pct = (delta / display_close) * 100
+        position = state.buys.get(symbol) or {}
+        quotes.append(
+            {
+                "symbol": symbol,
+                "company": latest.get("company"),
+                "market_status": latest.get("market_status"),
+                "session": latest.get("session") or "closed",
+                "recording": False,
+                "price": price,
+                "close": display_close,
+                "baseline": locked.get("kind") or state.baseline_kind or "close",
+                "delta": delta,
+                "delta_pct": delta_pct,
+                "as_of": latest.get("as_of"),
+                "buy": position.get("price"),
+                "shares": position.get("shares"),
+                "points": history,
+                "error": None,
+            }
+        )
+    payload = json.dumps(
+        {
+            "interval": state.interval,
+            "started_at": state.started_at,
+            "server_time": now,
+            "quotes": quotes,
+        }
+    ).encode()
+    publish(state, payload)
+
+
 def publish(state, payload):
     state.snapshot = payload
     dead = []
@@ -299,9 +406,13 @@ def publish(state, payload):
 
 async def refresh(state, session):
     started = time.perf_counter()
+    generation = state.generation
     results = await asyncio.gather(
         *(fetch_symbol(session, symbol) for symbol in state.symbols)
     )
+    if generation != state.generation:
+        logger.info("Skipped a refresh that overlapped a board upload")
+        return
     now = time.time()
     quotes = []
     ok = 0
@@ -544,6 +655,37 @@ async def set_buy(request):
     return web.json_response({"symbol": symbol, "buy": price, "shares": shares})
 
 
+async def get_board(request):
+    state = request.app["state"]
+    return web.json_response(board_document(state.symbols, state.buys))
+
+
+async def replace_board(request):
+    body = await read_body(request)
+    if body is None:
+        return json_error("Send the ticker list and holdings", 400)
+    parsed, error = parse_uploaded_board(body)
+    if error:
+        return json_error(error, 400)
+    symbols, buys = parsed
+    state = request.app["state"]
+    state.generation += 1
+    kept = set(symbols)
+    for symbol in list(state.history):
+        if symbol not in kept:
+            state.history.pop(symbol, None)
+            state.latest.pop(symbol, None)
+            state.close_at_start.pop(symbol, None)
+    for symbol in symbols:
+        state.history.setdefault(symbol, [])
+    state.symbols = symbols
+    state.buys = buys
+    save_board(state.symbols, state.buys)
+    republish(state)
+    logger.info("Replaced the board with %s symbols", len(symbols))
+    return web.json_response(board_document(state.symbols, state.buys))
+
+
 class BoardState:
     def __init__(self, symbols, buys, interval, page):
         self.symbols = list(symbols)
@@ -557,6 +699,7 @@ class BoardState:
         self.subscribers = set()
         self.snapshot = None
         self.started_at = time.time()
+        self.generation = 0
         self.task = None
 
 
@@ -577,6 +720,8 @@ def build_app(symbols, buys, interval):
             web.post("/api/tickers", add_ticker),
             web.delete("/api/tickers/{symbol}", delete_ticker),
             web.put("/api/tickers/{symbol}/buy", set_buy),
+            web.get("/api/board", get_board),
+            web.put("/api/board", replace_board),
             web.get("/events", events),
             web.get("/favicon.ico", favicon),
         ]
