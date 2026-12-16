@@ -201,10 +201,34 @@
 
     .pct { margin-left: 6px; }
 
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
     .add-form {
       display: flex;
       gap: 8px;
-      margin-top: 12px;
+    }
+
+    .sort-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    select {
+      font: inherit;
+      color: var(--text);
+      background: #10141a;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 6px 8px;
     }
 
     input {
@@ -310,10 +334,20 @@
         <h1 id="board-title">Pre-market</h1>
         <p id="holdings" class="holdings">Holdings —</p>
         <p id="status">Loading quotes…</p>
-        <form id="add-form" class="add-form">
-          <input id="add-symbol" name="symbol" placeholder="Add ticker" maxlength="10" autocomplete="off" aria-label="Ticker symbol">
-          <button type="submit">Add</button>
-        </form>
+        <div class="toolbar">
+          <form id="add-form" class="add-form">
+            <input id="add-symbol" name="symbol" placeholder="Add ticker" maxlength="10" autocomplete="off" aria-label="Ticker symbol">
+            <button type="submit">Add</button>
+          </form>
+          <label class="sort-label">Sort
+            <select id="sort-mode" aria-label="Sort tickers">
+              <option value="added">Unsorted</option>
+              <option value="earnings">Earnings</option>
+              <option value="losing">Losing</option>
+              <option value="today">Today</option>
+            </select>
+          </label>
+        </div>
         <p id="add-message" class="add-message"></p>
       </div>
       <p class="legend"><span class="swatch up"></span><span id="legend-above">Above close</span><span class="swatch down"></span><span id="legend-below">Below close</span><span class="swatch close"></span><span id="legend-base">Close</span></p>
@@ -707,8 +741,31 @@
       ctx.fillText(formatClock(points[points.length - 1].t), width - padR, height - 2);
     }
 
-    function boughtFirst(quotes) {
-      return quotes.slice().sort((left, right) => Number(!finite(left.buy)) - Number(!finite(right.buy)));
+    function holdingPnl(quote) {
+      if (!finite(quote.buy) || quote.buy <= 0 || !finite(quote.shares) || !finite(quote.price)) return null;
+      return (quote.price - quote.buy) * quote.shares;
+    }
+
+    function todayMove(quote) {
+      if (finite(quote.delta_pct)) return quote.delta_pct;
+      if (finite(quote.delta)) return quote.delta;
+      return null;
+    }
+
+    function sortQuotes(quotes) {
+      const mode = document.getElementById("sort-mode").value || "added";
+      const list = (quotes || []).slice();
+      if (mode === "added") return list;
+      const value = mode === "today" ? todayMove : holdingPnl;
+      const direction = mode === "losing" ? 1 : -1;
+      return list.sort((left, right) => {
+        const a = value(left);
+        const b = value(right);
+        if (a === null && b === null) return 0;
+        if (a === null) return 1;
+        if (b === null) return -1;
+        return (a - b) * direction;
+      });
     }
 
     function placeCard(board, article, previous) {
@@ -775,7 +832,7 @@
       const board = document.getElementById("board");
       const seen = new Set();
       let previous = null;
-      for (const quote of boughtFirst(data.quotes || [])) {
+      for (const quote of sortQuotes(data.quotes || [])) {
         seen.add(quote.symbol);
         const record = ensureCard(quote.symbol);
         placeCard(board, record.article, previous);
@@ -1121,6 +1178,16 @@
         record.sharesInput.disabled = false;
       }
     }
+
+    const sortSelect = document.getElementById("sort-mode");
+    const savedSort = localStorage.getItem("pre-market-sort");
+    if (savedSort && sortSelect.querySelector('option[value="' + savedSort + '"]')) {
+      sortSelect.value = savedSort;
+    }
+    sortSelect.addEventListener("change", () => {
+      localStorage.setItem("pre-market-sort", sortSelect.value);
+      if (latest) render(latest);
+    });
 
     window.addEventListener("resize", () => {
       if (!latest) return;
