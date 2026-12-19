@@ -939,20 +939,20 @@
       return !marketHolidays(year).has(ymd(year, month, day));
     }
 
-    function nextRegularOpen(now) {
+    function nextPremarketOpen(now) {
       const parts = nyParts(now);
       let day = { year: parts.year, month: parts.month, day: parts.day };
-      const beforeOpen = parts.hour < 9 || (parts.hour === 9 && parts.minute < 30);
-      if (!(beforeOpen && isTradingDay(day.year, day.month, day.day))) {
+      const beforePremarket = parts.hour < 4;
+      if (!(beforePremarket && isTradingDay(day.year, day.month, day.day))) {
         do {
           day = addDays(day.year, day.month, day.day, 1);
         } while (!isTradingDay(day.year, day.month, day.day));
       }
-      return instantForNewYork(day.year, day.month, day.day, 9, 30);
+      return instantForNewYork(day.year, day.month, day.day, 4, 0);
     }
 
     function formatNextOpen(date) {
-      return "· opens " + new Intl.DateTimeFormat("en-US", {
+      return "· pre-market " + new Intl.DateTimeFormat("en-US", {
         timeZone: "America/New_York",
         weekday: "short",
         month: "short",
@@ -991,7 +991,7 @@
       const title = boardTitle(data.quotes);
       setText(document.getElementById("board-title"), title);
       const nextOpen = document.getElementById("next-open");
-      const openNote = title === "Closed" ? formatNextOpen(nextRegularOpen(new Date())) : "";
+      const openNote = title === "Closed" ? formatNextOpen(nextPremarketOpen(new Date())) : "";
       setText(nextOpen, openNote);
       const tabTitle = openNote ? title + " " + openNote : title;
       if (document.title !== tabTitle) document.title = tabTitle;
