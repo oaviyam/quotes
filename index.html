@@ -68,6 +68,41 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .portfolio {
+      position: relative;
+      width: fit-content;
+      cursor: help;
+    }
+
+    .portfolio-tip {
+      position: absolute;
+      left: calc(100% + 10px);
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 5;
+      min-width: 180px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #121722;
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.35;
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .portfolio-tip[hidden] { display: none; }
+
+    .portfolio-tip .rate {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
     .holdings { margin-top: 4px; }
 
     .cash-label {
@@ -385,7 +420,7 @@
         <label class="cash-label">Cash
           <input id="cash" inputmode="decimal" value="0" aria-label="Cash not invested">
         </label>
-        <p id="portfolio" class="portfolio">Total —</p>
+        <p id="portfolio" class="portfolio" tabindex="0">Total —<span id="portfolio-tip" class="portfolio-tip" hidden></span></p>
         <p id="holdings" class="holdings">Holdings —</p>
         <p id="status">Loading quotes…</p>
         <div class="toolbar">
@@ -429,6 +464,9 @@
     const cards = new Map();
     let latest = null;
     let boardCash = 0;
+    let portfolioUsd = null;
+    let ilsHover = 0;
+    let ilsRate = null;
 
     function el(tag, className) {
       const node = document.createElement(tag);
@@ -1041,8 +1079,14 @@
       const stocks = stocksValue(data.quotes);
       const hasShares = (data.quotes || []).some((quote) => finite(quote.shares) && quote.shares > 0);
       const portfolioNode = document.getElementById("portfolio");
-      if (hasShares && !stocks.count) setText(portfolioNode, "Total —");
-      else setText(portfolioNode, "Total " + formatPrice((stocks.count ? stocks.value : 0) + boardCash));
+      if (hasShares && !stocks.count) {
+        portfolioUsd = null;
+        setPortfolioText("Total —");
+      } else {
+        portfolioUsd = (stocks.count ? stocks.value : 0) + boardCash;
+        setPortfolioText("Total " + formatPrice(portfolioUsd));
+      }
+      if (!document.getElementById("portfolio-tip").hidden && ilsRate) paintIlsTip(ilsRate);
       const holdings = holdingsTotal(data.quotes);
       const holdingsNode = document.getElementById("holdings");
       if (!holdings.count) {
@@ -1908,6 +1952,73 @@
         input.value = String(boardCash);
       }
     }
+
+    function setPortfolioText(text) {
+      const portfolioNode = document.getElementById("portfolio");
+      const tip = document.getElementById("portfolio-tip");
+      portfolioNode.childNodes[0].nodeValue = text;
+      if (tip && tip.parentNode !== portfolioNode) portfolioNode.appendChild(tip);
+    }
+
+    function formatIls(value) {
+      return "₪" + value.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+
+    function paintIlsTip(rate) {
+      const tip = document.getElementById("portfolio-tip");
+      if (!finite(portfolioUsd)) {
+        tip.textContent = "Total is not ready";
+        return;
+      }
+      tip.replaceChildren();
+      tip.append(formatIls(portfolioUsd * rate));
+      const note = document.createElement("span");
+      note.className = "rate";
+      note.textContent = "1 USD = " + rate.toLocaleString("en-US", {
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      }) + " ILS";
+      tip.append(note);
+    }
+
+    async function showIlsTip() {
+      const tip = document.getElementById("portfolio-tip");
+      const hover = ++ilsHover;
+      ilsRate = null;
+      tip.hidden = false;
+      if (!finite(portfolioUsd)) {
+        tip.textContent = "Total is not ready";
+        return;
+      }
+      tip.textContent = "Loading ILS…";
+      try {
+        const response = await fetch("https://open.er-api.com/v6/latest/USD");
+        const body = await response.json();
+        const rate = body && body.rates ? Number(body.rates.ILS) : NaN;
+        if (hover !== ilsHover) return;
+        if (!response.ok || !Number.isFinite(rate) || rate <= 0) throw new Error("No ILS rate");
+        ilsRate = rate;
+        paintIlsTip(rate);
+      } catch (error) {
+        if (hover !== ilsHover) return;
+        tip.textContent = "Could not load the ILS rate";
+      }
+    }
+
+    function hideIlsTip() {
+      ilsHover += 1;
+      ilsRate = null;
+      document.getElementById("portfolio-tip").hidden = true;
+    }
+
+    const portfolioNode = document.getElementById("portfolio");
+    portfolioNode.addEventListener("mouseenter", showIlsTip);
+    portfolioNode.addEventListener("mouseleave", hideIlsTip);
+    portfolioNode.addEventListener("focus", showIlsTip);
+    portfolioNode.addEventListener("blur", hideIlsTip);
 
     document.getElementById("cash").addEventListener("change", saveCash);
 
