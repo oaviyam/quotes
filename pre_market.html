@@ -953,13 +953,13 @@
 
     function formatNextOpen(date) {
       return "· pre-market " + new Intl.DateTimeFormat("en-US", {
-        timeZone: "America/New_York",
         weekday: "short",
         month: "short",
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
-      }).format(date) + " ET";
+        timeZoneName: "short",
+      }).format(date);
     }
 
     function stocksValue(quotes) {
