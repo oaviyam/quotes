@@ -1057,6 +1057,21 @@
       return null;
     }
 
+    function clientPollSeconds(quotes) {
+      const list = quotes || [];
+      const closed = list.length && list.every((quote) => quote.session === "closed"
+        && quote.market_status && quote.market_status !== "—");
+      return closed ? 60 : 5;
+    }
+
+    function scheduleClientRefresh() {
+      const delay = clientPollSeconds(latest && latest.quotes) * 1000;
+      setTimeout(async () => {
+        await refreshClient();
+        scheduleClientRefresh();
+      }, delay);
+    }
+
     async function refreshClient() {
       if (clientBusy) {
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -1113,7 +1128,7 @@
           return quote;
         });
         render({
-          interval: 5,
+          interval: clientPollSeconds(quotes),
           started_at: clientStarted,
           server_time: now,
           cash: clientBoard.cash || 0,
@@ -1519,8 +1534,7 @@
 
     if (pagesMode) {
       loadCash();
-      refreshClient();
-      setInterval(refreshClient, 5000);
+      refreshClient().finally(scheduleClientRefresh);
     } else {
       loadCash();
       const source = new EventSource("/events");
