@@ -344,8 +344,32 @@
     .down { color: var(--down); }
     .flat { color: var(--text); }
 
+    .side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .profiles {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .profiles label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    #profile { max-width: 180px; }
+
     @media (max-width: 640px) {
       header { flex-direction: column; align-items: flex-start; }
+      .side { align-items: flex-start; }
       .body { grid-template-columns: 1fr; }
       .stats { grid-template-columns: 1fr 1fr; }
       .stat.price-stat, .stat.buy-stat { grid-column: 1 / -1; }
@@ -383,7 +407,16 @@
         </div>
         <p id="add-message" class="add-message"></p>
       </div>
-      <p class="legend"><span class="swatch up"></span><span id="legend-above">Above close</span><span class="swatch down"></span><span id="legend-below">Below close</span><span class="swatch close"></span><span id="legend-base">Close</span></p>
+      <div class="side">
+        <div class="profiles">
+          <label>Profile
+            <select id="profile" aria-label="Profile"></select>
+          </label>
+          <button type="button" id="add-profile">Add</button>
+          <button type="button" id="delete-profile">Delete</button>
+        </div>
+        <p class="legend"><span class="swatch up"></span><span id="legend-above">Above close</span><span class="swatch down"></span><span id="legend-below">Below close</span><span class="swatch close"></span><span id="legend-base">Close</span></p>
+      </div>
     </header>
     <main id="board" class="board"></main>
   </div>
@@ -1056,6 +1089,8 @@
       || new URLSearchParams(location.search).has("client");
     const STORE_KEY = "pre-market-board";
     const SYMBOL_RE = /^[A-Z][A-Z0-9.\-]{0,9}$/;
+    let clientProfiles = {};
+    let clientProfile = "Main";
     let clientBoard = loadClientBoard();
     const clientHistory = {};
     const clientLatest = {};
@@ -1064,40 +1099,87 @@
     const clientStarted = Date.now() / 1000;
     let clientBusy = false;
 
+    function readBoard(saved) {
+      const symbols = [];
+      for (const item of (saved && saved.symbols) || []) {
+        const symbol = String(item || "").trim().toUpperCase();
+        if (SYMBOL_RE.test(symbol) && !symbols.includes(symbol)) symbols.push(symbol);
+      }
+      const buys = {};
+      const rawBuys = (saved && (saved.buys || saved.holdings)) || {};
+      for (const symbol of symbols) {
+        const position = rawBuys[symbol];
+        if (!position) continue;
+        const price = Number(typeof position === "object" ? position.price : position);
+        const shares = Number(position && position.shares);
+        if (!Number.isFinite(price) || price <= 0) continue;
+        buys[symbol] = {
+          price: price,
+          shares: Number.isFinite(shares) && shares > 0 ? shares : null,
+        };
+      }
+      const cash = Number(saved && saved.cash);
+      return {
+        symbols: symbols,
+        buys: buys,
+        cash: Number.isFinite(cash) && cash >= 0 ? cash : 0,
+      };
+    }
+
+    function cleanProfileName(value) {
+      const name = String(value || "").trim().replace(/\s+/g, " ");
+      if (!name || name.length > 40 || /[:#\[\]{}\\/]/.test(name)) return null;
+      return name;
+    }
+
     function loadClientBoard() {
+      clientProfiles = { Main: { symbols: [], buys: {}, cash: 0 } };
+      clientProfile = "Main";
       try {
         const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "");
-        const symbols = [];
-        for (const item of saved.symbols || []) {
-          const symbol = String(item || "").trim().toUpperCase();
-          if (SYMBOL_RE.test(symbol) && !symbols.includes(symbol)) symbols.push(symbol);
+        if (saved && saved.profiles && typeof saved.profiles === "object") {
+          const profiles = {};
+          for (const key of Object.keys(saved.profiles)) {
+            const name = cleanProfileName(key);
+            if (name) profiles[name] = readBoard(saved.profiles[key]);
+          }
+          if (Object.keys(profiles).length) {
+            clientProfiles = profiles;
+            const active = cleanProfileName(saved.profile);
+            clientProfile = active && profiles[active] ? active : Object.keys(profiles)[0];
+          }
+        } else if (saved) {
+          clientProfiles = { Main: readBoard(saved) };
+          clientProfile = "Main";
         }
-        const buys = {};
-        const rawBuys = saved.buys || {};
-        for (const symbol of symbols) {
-          const position = rawBuys[symbol];
-          if (!position) continue;
-          const price = Number(position.price);
-          const shares = Number(position.shares);
-          if (!Number.isFinite(price) || price <= 0) continue;
-          buys[symbol] = {
-            price: price,
-            shares: Number.isFinite(shares) && shares > 0 ? shares : null,
-          };
-        }
-        const cash = Number(saved.cash);
-        return {
-          symbols: symbols,
-          buys: buys,
-          cash: Number.isFinite(cash) && cash >= 0 ? cash : 0,
-        };
       } catch (error) {
-        return { symbols: [], buys: {}, cash: 0 };
+        clientProfiles = { Main: { symbols: [], buys: {}, cash: 0 } };
+        clientProfile = "Main";
       }
+      return clientProfiles[clientProfile];
     }
 
     function saveClientBoard() {
-      localStorage.setItem(STORE_KEY, JSON.stringify(clientBoard));
+      clientProfiles[clientProfile] = clientBoard;
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        profile: clientProfile,
+        profiles: clientProfiles,
+        symbols: clientBoard.symbols,
+        buys: clientBoard.buys,
+        cash: clientBoard.cash || 0,
+      }));
+    }
+
+    function fillProfiles(names, active) {
+      const select = document.getElementById("profile");
+      select.replaceChildren();
+      for (const name of names) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.append(option);
+      }
+      select.value = active;
     }
 
     function sessionOf(meta, now) {
@@ -1458,20 +1540,38 @@
       localStorage.setItem("pre-market-sort", sort);
     }
 
+    function profileBoards(profiles) {
+      const boards = {};
+      for (const name of Object.keys(profiles || {})) {
+        const board = profiles[name] || {};
+        boards[name] = {
+          symbols: (board.symbols || []).slice(),
+          holdings: board.holdings || holdingsFromBuys(board.buys),
+          cash: finite(board.cash) ? board.cash : 0,
+        };
+      }
+      return boards;
+    }
+
     async function currentBoardFile() {
       const sort = sortSelect.value || "added";
       if (pagesMode) {
+        clientProfiles[clientProfile] = clientBoard;
         return {
+          profile: clientProfile,
+          profiles: profileBoards(clientProfiles),
           symbols: clientBoard.symbols.slice(),
           holdings: holdingsFromBuys(clientBoard.buys),
           cash: clientBoard.cash || 0,
           sort: sort,
         };
       }
-      const response = await fetch("/api/board");
+      const response = await fetch("/api/profiles");
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Could not read the board");
       return {
+        profile: body.profile,
+        profiles: body.profiles || {},
         symbols: body.symbols || [],
         holdings: body.holdings || {},
         cash: finite(body.cash) ? body.cash : 0,
@@ -1531,8 +1631,46 @@
       } catch (error) {
         throw new Error("This file is not a board file");
       }
-      const board = parseBoardFile(data);
-      if (!window.confirm("Replace the ticker list, holdings, and cash with this file?")) return;
+      const board = data && data.profiles ? null : parseBoardFile(data);
+      if (!window.confirm("Replace the profiles, ticker lists, and cash with this file?")) return;
+      if (data && data.profiles) {
+        const profiles = {};
+        for (const key of Object.keys(data.profiles)) {
+          const name = cleanProfileName(key);
+          if (!name) throw new Error("Profile name is not valid");
+          const parsed = parseBoardFile(data.profiles[key]);
+          profiles[name] = { symbols: parsed.symbols, buys: parsed.buys, cash: parsed.cash };
+        }
+        if (!Object.keys(profiles).length) throw new Error("This file has no profiles");
+        const active = cleanProfileName(data.profile);
+        const profile = active && profiles[active] ? active : Object.keys(profiles)[0];
+        if (pagesMode) {
+          clientProfiles = profiles;
+          clientProfile = profile;
+          clientBoard = clientProfiles[clientProfile];
+          boardCash = clientBoard.cash || 0;
+          document.getElementById("cash").value = String(boardCash);
+          saveClientBoard();
+          fillProfiles(Object.keys(clientProfiles), clientProfile);
+          if (data.sort) applySort(data.sort);
+          await refreshClient();
+        } else {
+          const response = await fetch("/api/board", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              profile: profile,
+              profiles: profileBoards(profiles),
+            }),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.error || "Could not save the board");
+          if (data.sort) applySort(data.sort);
+          await showProfileBoard(body);
+        }
+        setAddMessage("Loaded " + Object.keys(profiles).length + (Object.keys(profiles).length === 1 ? " profile" : " profiles"));
+        return;
+      }
       boardCash = board.cash;
       document.getElementById("cash").value = String(boardCash);
       if (pagesMode) {
@@ -1564,6 +1702,114 @@
       }
       const count = board.symbols.length;
       setAddMessage("Loaded " + count + (count === 1 ? " ticker" : " tickers"));
+    }
+
+    async function showProfileBoard(body) {
+      const names = Object.keys(body.profiles || {});
+      fillProfiles(names, body.profile);
+      boardCash = finite(body.cash) ? body.cash : 0;
+      document.getElementById("cash").value = String(boardCash);
+      const buys = {};
+      for (const symbol of body.symbols || []) {
+        const position = (body.holdings || {})[symbol];
+        if (!position) continue;
+        buys[symbol] = { price: position.price, shares: position.shares || null };
+      }
+      paintUploaded({ symbols: body.symbols || [], buys: buys, cash: boardCash });
+    }
+
+    async function loadProfiles() {
+      if (pagesMode) {
+        fillProfiles(Object.keys(clientProfiles), clientProfile);
+        return;
+      }
+      const response = await fetch("/api/profiles");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not read profiles");
+      fillProfiles(Object.keys(body.profiles || {}), body.profile);
+    }
+
+    async function switchProfile(name) {
+      if (pagesMode) {
+        if (!clientProfiles[name] || name === clientProfile) return;
+        clientProfiles[clientProfile] = clientBoard;
+        clientProfile = name;
+        clientBoard = clientProfiles[name];
+        boardCash = clientBoard.cash || 0;
+        document.getElementById("cash").value = String(boardCash);
+        saveClientBoard();
+        fillProfiles(Object.keys(clientProfiles), clientProfile);
+        await refreshClient();
+        return;
+      }
+      const response = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not switch profile");
+      await showProfileBoard(body);
+    }
+
+    async function addProfile() {
+      const name = cleanProfileName(window.prompt("Profile name"));
+      if (!name) {
+        setAddMessage("Enter a profile name");
+        return;
+      }
+      if (pagesMode) {
+        if (clientProfiles[name]) throw new Error(name + " is already a profile");
+        clientProfiles[clientProfile] = clientBoard;
+        clientProfiles[name] = { symbols: [], buys: {}, cash: 0 };
+        clientProfile = name;
+        clientBoard = clientProfiles[name];
+        boardCash = 0;
+        document.getElementById("cash").value = "0";
+        saveClientBoard();
+        fillProfiles(Object.keys(clientProfiles), clientProfile);
+        await refreshClient();
+        setAddMessage(name + " added");
+        return;
+      }
+      const response = await fetch("/api/profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not add profile");
+      await showProfileBoard(body);
+      setAddMessage(name + " added");
+    }
+
+    async function deleteProfile() {
+      const name = document.getElementById("profile").value;
+      const count = pagesMode ? Object.keys(clientProfiles).length : document.getElementById("profile").options.length;
+      if (count < 2) {
+        setAddMessage("Keep at least one profile");
+        return;
+      }
+      if (!window.confirm("Delete profile " + name + "?")) return;
+      if (pagesMode) {
+        delete clientProfiles[name];
+        if (clientProfile === name) {
+          clientProfile = Object.keys(clientProfiles)[0];
+          clientBoard = clientProfiles[clientProfile];
+        }
+        boardCash = clientBoard.cash || 0;
+        document.getElementById("cash").value = String(boardCash);
+        saveClientBoard();
+        fillProfiles(Object.keys(clientProfiles), clientProfile);
+        await refreshClient();
+        setAddMessage(name + " deleted");
+        return;
+      }
+      const response = await fetch("/api/profiles/" + encodeURIComponent(name), { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not delete profile");
+      await showProfileBoard(body);
+      setAddMessage(name + " deleted");
     }
 
     const sortSelect = document.getElementById("sort-mode");
@@ -1681,11 +1927,36 @@
       if (latest) render(latest);
     }
 
+    document.getElementById("profile").addEventListener("change", async () => {
+      try {
+        await switchProfile(document.getElementById("profile").value);
+        setAddMessage("");
+      } catch (error) {
+        setAddMessage(error.message);
+      }
+    });
+    document.getElementById("add-profile").addEventListener("click", async () => {
+      try {
+        await addProfile();
+      } catch (error) {
+        setAddMessage(error.message);
+      }
+    });
+    document.getElementById("delete-profile").addEventListener("click", async () => {
+      try {
+        await deleteProfile();
+      } catch (error) {
+        setAddMessage(error.message);
+      }
+    });
+
     if (pagesMode) {
       loadCash();
+      loadProfiles();
       refreshClient().finally(scheduleClientRefresh);
     } else {
       loadCash();
+      loadProfiles();
       const source = new EventSource("/events");
       source.onmessage = (event) => {
         try {

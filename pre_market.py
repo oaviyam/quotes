@@ -47,6 +47,62 @@ def normalize_symbol(value):
     return symbol
 
 
+DEFAULT_PROFILE = "Main"
+
+
+def normalize_profile_name(value):
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.split())
+    if not name or len(name) > 40:
+        return None
+    if any(char in name for char in ":#[]{}/\\"):
+        return None
+    return name
+
+
+def parse_symbols(items):
+    symbols = []
+    for item in items or []:
+        if isinstance(item, str):
+            symbol = normalize_symbol(item)
+        elif isinstance(item, dict):
+            symbol = normalize_symbol(str(item.get("symbol") or ""))
+        else:
+            symbol = None
+        if symbol and symbol not in symbols:
+            symbols.append(symbol)
+    return symbols
+
+
+def parse_buys(raw_buys):
+    buys = {}
+    if isinstance(raw_buys, dict):
+        for key, value in raw_buys.items():
+            symbol = normalize_symbol(str(key))
+            position = parse_position(value)
+            if symbol and position:
+                buys[symbol] = position
+    return buys
+
+
+def parse_cash(value):
+    cash = to_float(value)
+    if cash is None or cash < 0:
+        return 0.0
+    return cash
+
+
+def profile_from_config(config):
+    symbols = parse_symbols(config.get("symbols"))
+    buys = {
+        symbol: position
+        for symbol, position in parse_buys(config.get("buys") or config.get("holdings")).items()
+        if symbol in symbols
+    }
+    return {"symbols": symbols, "buys": buys, "cash": parse_cash(config.get("cash"))}
+
+
 def load_board():
     """Read tickers.yaml. Symbols stay a string list so the collector still works."""
     logger.debug("Loading symbols from %s", YAML_PATH)
@@ -57,35 +113,30 @@ def load_board():
             config = yaml.safe_load(handle) or {}
     except FileNotFoundError:
         logger.error("tickers.yaml not found at %s", YAML_PATH)
-        return [], {}, 0.0
+        return None
     except Exception as exc:
         logger.error("Error reading tickers.yaml: %s", exc)
-        return [], {}, 0.0
+        return None
 
-    symbols = []
-    for item in config.get("symbols") or []:
-        if isinstance(item, str):
-            symbol = normalize_symbol(item)
-        elif isinstance(item, dict):
-            symbol = normalize_symbol(str(item.get("symbol") or ""))
-        else:
-            symbol = None
-        if symbol and symbol not in symbols:
-            symbols.append(symbol)
-
-    buys = {}
-    raw_buys = config.get("buys") or {}
-    if isinstance(raw_buys, dict):
-        for key, value in raw_buys.items():
-            symbol = normalize_symbol(str(key))
-            position = parse_position(value)
-            if symbol and position:
-                buys[symbol] = position
-    cash = to_float(config.get("cash"))
-    if cash is None or cash < 0:
-        cash = 0.0
-    logger.info("Loaded %s symbols: %s", len(symbols), ", ".join(symbols))
-    return symbols, buys, cash
+    profiles = {}
+    raw_profiles = config.get("profiles") or {}
+    if isinstance(raw_profiles, dict):
+        for key, value in raw_profiles.items():
+            name = normalize_profile_name(str(key))
+            if name and isinstance(value, dict):
+                profiles[name] = profile_from_config(value)
+    active = normalize_profile_name(str(config.get("profile") or "")) or DEFAULT_PROFILE
+    current = profile_from_config(config)
+    if not profiles:
+        profiles[active] = current
+    elif active not in profiles:
+        profiles[active] = current
+    else:
+        # The top-level list is the active board, and the collector reads that list.
+        profiles[active] = current
+    symbols = profiles[active]["symbols"]
+    logger.info("Loaded profile %s with %s symbols: %s", active, len(symbols), ", ".join(symbols))
+    return active, profiles
 
 
 def parse_position(value):
@@ -110,28 +161,72 @@ def format_buy(price):
     return text
 
 
-def save_board(symbols, buys, cash=0.0):
-    lines = ["# Stock symbols to track", "symbols:"]
-    for symbol in symbols:
-        lines.append(f"  - {symbol}")
+def yaml_quote(name):
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def append_board(lines, symbols, buys, cash, indent=""):
+    lines.append(f"{indent}symbols:")
+    if symbols:
+        for symbol in symbols:
+            lines.append(f"{indent}  - {symbol}")
+    else:
+        lines[-1] = f"{indent}symbols: []"
     priced = [(symbol, buys[symbol]) for symbol in symbols if symbol in buys]
     if priced:
-        lines.append("")
-        lines.append("# Price paid per share, and how many shares")
-        lines.append("buys:")
+        lines.append(f"{indent}buys:")
         for symbol, position in priced:
-            lines.append(f"  {symbol}:")
-            lines.append(f"    price: {format_buy(position['price'])}")
+            lines.append(f"{indent}  {symbol}:")
+            lines.append(f"{indent}    price: {format_buy(position['price'])}")
             if position.get("shares") is not None:
-                lines.append(f"    shares: {format_buy(position['shares'])}")
+                lines.append(f"{indent}    shares: {format_buy(position['shares'])}")
     if cash:
-        lines.append("")
-        lines.append("# Cash not invested")
-        lines.append(f"cash: {format_buy(cash)}")
+        lines.append(f"{indent}cash: {format_buy(cash)}")
+
+
+def save_board(profile, profiles):
+    current = profiles[profile]
+    lines = ["# Stock symbols to track"]
+    append_board(lines, current["symbols"], current["buys"], current["cash"])
+    lines.append("")
+    lines.append("# Named boards. The active profile is also the top-level list above.")
+    lines.append(f"profile: {yaml_quote(profile)}")
+    lines.append("profiles:")
+    for name, board in profiles.items():
+        lines.append(f"  {yaml_quote(name)}:")
+        append_board(lines, board["symbols"], board["buys"], board["cash"], indent="    ")
     text = "\n".join(lines) + "\n"
     tmp = YAML_PATH.with_suffix(".yaml.tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(YAML_PATH)
+
+
+def copy_profile(board):
+    return {
+        "symbols": list(board["symbols"]),
+        "buys": {symbol: dict(position) for symbol, position in board["buys"].items()},
+        "cash": board["cash"],
+    }
+
+
+def sync_active(state):
+    state.profiles[state.profile] = {
+        "symbols": list(state.symbols),
+        "buys": {symbol: dict(position) for symbol, position in state.buys.items()},
+        "cash": state.cash,
+    }
+    save_board(state.profile, state.profiles)
+
+
+def apply_profile(state, name):
+    board = state.profiles[name]
+    state.profile = name
+    state.symbols = list(board["symbols"])
+    state.buys = {symbol: dict(position) for symbol, position in board["buys"].items()}
+    state.cash = board["cash"]
+    for symbol in state.symbols:
+        state.history.setdefault(symbol, [])
+    state.generation += 1
 
 
 def to_float(value):
@@ -351,6 +446,30 @@ def parse_uploaded_board(body):
         if cash is None or cash < 0:
             return None, "Cash must be 0 or more"
     return (symbols, buys, cash), None
+
+
+def parse_uploaded_profiles(body):
+    raw = body.get("profiles")
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict) or not raw:
+        return None, "Profiles must list each profile"
+    profiles = {}
+    for key, value in raw.items():
+        name = normalize_profile_name(str(key))
+        if name is None:
+            return None, "Profile name is not valid"
+        if not isinstance(value, dict):
+            return None, f"{name} is not a profile"
+        parsed, error = parse_uploaded_board(value)
+        if error:
+            return None, f"{name}: {error}"
+        symbols, buys, cash = parsed
+        profiles[name] = {"symbols": symbols, "buys": buys, "cash": cash}
+    active = normalize_profile_name(str(body.get("profile") or ""))
+    if active not in profiles:
+        active = next(iter(profiles))
+    return (active, profiles), None
 
 
 def republish(state):
@@ -640,7 +759,7 @@ async def add_ticker(request):
     if symbol in state.symbols:
         return json_error(f"{symbol} is already on the board", 409)
     state.symbols.append(symbol)
-    save_board(state.symbols, state.buys, state.cash)
+    sync_active(state)
     logger.info("Added %s", symbol)
     return web.json_response({"symbol": symbol, "symbols": state.symbols})
 
@@ -657,7 +776,7 @@ async def delete_ticker(request):
     state.history.pop(symbol, None)
     state.latest.pop(symbol, None)
     state.close_at_start.pop(symbol, None)
-    save_board(state.symbols, state.buys, state.cash)
+    sync_active(state)
     logger.info("Removed %s", symbol)
     return web.json_response({"symbol": symbol, "symbols": state.symbols})
 
@@ -692,7 +811,7 @@ async def set_buy(request):
             if shares is None or shares <= 0:
                 return json_error("Share count must be above 0", 400)
         state.buys[symbol] = {"price": price, "shares": shares}
-    save_board(state.symbols, state.buys, state.cash)
+    sync_active(state)
     logger.info("Buy for %s set to price %s, shares %s", symbol, price, shares)
     return web.json_response({"symbol": symbol, "buy": price, "shares": shares})
 
@@ -706,11 +825,22 @@ async def replace_board(request):
     body = await read_body(request)
     if body is None:
         return json_error("Send the ticker list and holdings", 400)
+    uploaded, profile_error = parse_uploaded_profiles(body)
+    if profile_error:
+        return json_error(profile_error, 400)
+    state = request.app["state"]
+    if uploaded:
+        active, profiles = uploaded
+        state.profiles = profiles
+        apply_profile(state, active)
+        save_board(state.profile, state.profiles)
+        republish(state)
+        logger.info("Replaced %s profiles", len(profiles))
+        return web.json_response(profiles_payload(state))
     parsed, error = parse_uploaded_board(body)
     if error:
         return json_error(error, 400)
     symbols, buys, cash = parsed
-    state = request.app["state"]
     state.generation += 1
     kept = set(symbols)
     for symbol in list(state.history):
@@ -723,7 +853,7 @@ async def replace_board(request):
     state.symbols = symbols
     state.buys = buys
     state.cash = cash
-    save_board(state.symbols, state.buys, state.cash)
+    sync_active(state)
     republish(state)
     logger.info("Replaced the board with %s symbols", len(symbols))
     return web.json_response(board_document(state.symbols, state.buys, state.cash))
@@ -742,19 +872,90 @@ async def set_cash(request):
             return json_error("Cash must be 0 or more", 400)
     state = request.app["state"]
     state.cash = cash
-    save_board(state.symbols, state.buys, state.cash)
+    sync_active(state)
     logger.info("Cash set to %s", cash)
     return web.json_response({"cash": cash})
 
 
+def profiles_payload(state):
+    boards = {}
+    for name, board in state.profiles.items():
+        boards[name] = board_document(board["symbols"], board["buys"], board["cash"])
+    return {
+        "profile": state.profile,
+        "profiles": boards,
+        **board_document(state.symbols, state.buys, state.cash),
+    }
+
+
+async def get_profiles(request):
+    return web.json_response(profiles_payload(request.app["state"]))
+
+
+async def switch_profile(request):
+    body = await read_body(request)
+    if body is None:
+        return json_error("Send a profile name", 400)
+    name = normalize_profile_name(body.get("name") or "")
+    state = request.app["state"]
+    if not name or name not in state.profiles:
+        return json_error("Unknown profile", 404)
+    if name != state.profile:
+        sync_active(state)
+        apply_profile(state, name)
+        save_board(state.profile, state.profiles)
+        republish(state)
+        logger.info("Switched to profile %s", name)
+    return web.json_response(profiles_payload(state))
+
+
+async def add_profile(request):
+    body = await read_body(request)
+    if body is None:
+        return json_error("Send a profile name", 400)
+    name = normalize_profile_name(body.get("name") or "")
+    if not name:
+        return json_error("Enter a profile name", 400)
+    state = request.app["state"]
+    if name in state.profiles:
+        return json_error(f"{name} is already a profile", 409)
+    sync_active(state)
+    state.profiles[name] = {"symbols": [], "buys": {}, "cash": 0.0}
+    apply_profile(state, name)
+    save_board(state.profile, state.profiles)
+    republish(state)
+    logger.info("Added profile %s", name)
+    return web.json_response(profiles_payload(state))
+
+
+async def delete_profile(request):
+    name = normalize_profile_name(request.match_info["name"])
+    state = request.app["state"]
+    if not name or name not in state.profiles:
+        return json_error("Unknown profile", 404)
+    if len(state.profiles) < 2:
+        return json_error("Keep at least one profile", 400)
+    sync_active(state)
+    del state.profiles[name]
+    if state.profile == name:
+        apply_profile(state, next(iter(state.profiles)))
+    save_board(state.profile, state.profiles)
+    republish(state)
+    logger.info("Removed profile %s", name)
+    return web.json_response(profiles_payload(state))
+
+
 class BoardState:
-    def __init__(self, symbols, buys, cash, interval, page):
-        self.symbols = list(symbols)
-        self.buys = dict(buys)
-        self.cash = cash
+    def __init__(self, profile, profiles, interval, page):
+        current = profiles[profile]
+        self.profile = profile
+        self.profiles = {name: copy_profile(board) for name, board in profiles.items()}
+        self.symbols = list(current["symbols"])
+        self.buys = {symbol: dict(position) for symbol, position in current["buys"].items()}
+        self.cash = current["cash"]
         self.interval = interval
         self.page = page
-        self.history = {symbol: [] for symbol in symbols}
+        self.history = {symbol: [] for symbol in self.symbols}
         self.latest = {}
         self.close_at_start = {}
         self.baseline_kind = None
@@ -765,14 +966,13 @@ class BoardState:
         self.task = None
 
 
-def build_app(symbols, buys, cash, interval):
+def build_app(profile, profiles, interval):
     if not PAGE_PATH.is_file():
         raise FileNotFoundError(f"Missing page template: {PAGE_PATH}")
     app = web.Application()
     app["state"] = BoardState(
-        symbols,
-        buys,
-        cash,
+        profile,
+        profiles,
         interval,
         PAGE_PATH.read_text(encoding="utf-8"),
     )
@@ -786,6 +986,10 @@ def build_app(symbols, buys, cash, interval):
             web.get("/api/board", get_board),
             web.put("/api/board", replace_board),
             web.put("/api/cash", set_cash),
+            web.get("/api/profiles", get_profiles),
+            web.put("/api/profile", switch_profile),
+            web.post("/api/profiles", add_profile),
+            web.delete("/api/profiles/{name}", delete_profile),
             web.get("/events", events),
             web.get("/favicon.ico", favicon),
         ]
@@ -818,11 +1022,15 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    symbols, buys, cash = load_board()
-    if not symbols:
+    loaded = load_board()
+    if loaded is None:
+        return 1
+    profile, profiles = loaded
+    symbols = profiles[profile]["symbols"]
+    if not symbols and len(profiles) == 1:
         logger.error("No symbols to collect. Exiting.")
         return 1
-    app = build_app(symbols, buys, cash, args.interval)
+    app = build_app(profile, profiles, args.interval)
     logger.info(
         "Pre-market board at http://%s:%s  (every %ss, %s symbols)",
         args.host,
