@@ -50,13 +50,26 @@
       letter-spacing: -0.02em;
     }
 
-    .holdings {
+    .portfolio, .holdings {
       margin: 8px 0 0;
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       font-size: 22px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
     }
+
+    .holdings { margin-top: 4px; }
+
+    .cash-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    #cash { width: 120px; }
 
     #status {
       margin: 6px 0 0;
@@ -335,6 +348,10 @@
     <header>
       <div>
         <h1 id="board-title">Pre-market</h1>
+        <label class="cash-label">Cash
+          <input id="cash" inputmode="decimal" value="0" aria-label="Cash not invested">
+        </label>
+        <p id="portfolio" class="portfolio">Total —</p>
         <p id="holdings" class="holdings">Holdings —</p>
         <p id="status">Loading quotes…</p>
         <div class="toolbar">
@@ -368,6 +385,7 @@
 
     const cards = new Map();
     let latest = null;
+    let boardCash = 0;
 
     function el(tag, className) {
       const node = document.createElement(tag);
@@ -787,9 +805,27 @@
       const open = list.some((quote) => quote.session === "regular"
         || (quote.market_status || "").toLowerCase() === "open");
       if (open) return "Market";
-      const after = list.some((quote) => quote.session === "post");
+      const after = list.some((quote) => quote.session === "post"
+        || (quote.market_status || "").toLowerCase().indexOf("after") !== -1);
       if (after) return "After-hours";
+      const pre = list.some((quote) => quote.session === "pre"
+        || (quote.market_status || "").toLowerCase().indexOf("pre") !== -1);
+      if (pre) return "Pre-market";
+      const closed = list.some((quote) => quote.market_status
+        && (quote.session === "closed" || quote.market_status.toLowerCase() === "closed"));
+      if (closed) return "Closed";
       return "Pre-market";
+    }
+
+    function stocksValue(quotes) {
+      let value = 0;
+      let count = 0;
+      for (const quote of quotes || []) {
+        if (!finite(quote.shares) || quote.shares <= 0 || !finite(quote.price)) continue;
+        value += quote.price * quote.shares;
+        count += 1;
+      }
+      return { value: value, count: count };
     }
 
     function holdingsTotal(quotes) {
@@ -814,6 +850,17 @@
       setText(document.getElementById("legend-above"), "Above " + baseName);
       setText(document.getElementById("legend-below"), "Below " + baseName);
       setText(document.getElementById("legend-base"), baseName === "open" ? "Open" : "Close");
+      if (finite(data.cash) && document.activeElement !== document.getElementById("cash")) {
+        boardCash = data.cash;
+        const cashInput = document.getElementById("cash");
+        const cashText = String(boardCash);
+        if (cashInput.value !== cashText) cashInput.value = cashText;
+      }
+      const stocks = stocksValue(data.quotes);
+      const hasShares = (data.quotes || []).some((quote) => finite(quote.shares) && quote.shares > 0);
+      const portfolioNode = document.getElementById("portfolio");
+      if (hasShares && !stocks.count) setText(portfolioNode, "Total —");
+      else setText(portfolioNode, "Total " + formatPrice((stocks.count ? stocks.value : 0) + boardCash));
       const holdings = holdingsTotal(data.quotes);
       const holdingsNode = document.getElementById("holdings");
       if (!holdings.count) {
@@ -889,9 +936,14 @@
             shares: Number.isFinite(shares) && shares > 0 ? shares : null,
           };
         }
-        return { symbols: symbols, buys: buys };
+        const cash = Number(saved.cash);
+        return {
+          symbols: symbols,
+          buys: buys,
+          cash: Number.isFinite(cash) && cash >= 0 ? cash : 0,
+        };
       } catch (error) {
-        return { symbols: [], buys: {} };
+        return { symbols: [], buys: {}, cash: 0 };
       }
     }
 
@@ -1064,6 +1116,7 @@
           interval: 5,
           started_at: clientStarted,
           server_time: now,
+          cash: clientBoard.cash || 0,
           quotes: quotes,
         });
         if (!symbols.length) setAddMessage("Add a ticker. This browser keeps the list for next time.");
@@ -1227,7 +1280,12 @@
         buys[symbol] = { price: price, shares: shares };
       }
       const sort = SORTS.includes(data.sort) ? data.sort : null;
-      return { symbols: symbols, buys: buys, sort: sort };
+      let cash = 0;
+      if (data.cash != null && data.cash !== "") {
+        cash = Number(data.cash);
+        if (!Number.isFinite(cash) || cash < 0) throw new Error("Cash must be 0 or more");
+      }
+      return { symbols: symbols, buys: buys, sort: sort, cash: cash };
     }
 
     function applySort(sort) {
@@ -1242,6 +1300,7 @@
         return {
           symbols: clientBoard.symbols.slice(),
           holdings: holdingsFromBuys(clientBoard.buys),
+          cash: clientBoard.cash || 0,
           sort: sort,
         };
       }
@@ -1251,6 +1310,7 @@
       return {
         symbols: body.symbols || [],
         holdings: body.holdings || {},
+        cash: finite(body.cash) ? body.cash : 0,
         sort: sort,
       };
     }
@@ -1289,10 +1349,11 @@
         quote.shares = finite(position.shares) ? position.shares : null;
         return quote;
       });
-      const data = latest ? Object.assign({}, latest, { quotes: quotes }) : {
+      const data = latest ? Object.assign({}, latest, { quotes: quotes, cash: boardCash }) : {
         interval: 5,
         started_at: Date.now() / 1000,
         server_time: Date.now() / 1000,
+        cash: boardCash,
         quotes: quotes,
       };
       render(data);
@@ -1307,7 +1368,9 @@
         throw new Error("This file is not a board file");
       }
       const board = parseBoardFile(data);
-      if (!window.confirm("Replace the ticker list and holdings with this file?")) return;
+      if (!window.confirm("Replace the ticker list, holdings, and cash with this file?")) return;
+      boardCash = board.cash;
+      document.getElementById("cash").value = String(boardCash);
       if (pagesMode) {
         const kept = new Set(board.symbols);
         for (const symbol of Object.keys(clientHistory)) {
@@ -1316,7 +1379,7 @@
           delete clientLatest[symbol];
           delete clientOpens[symbol];
         }
-        clientBoard = { symbols: board.symbols, buys: board.buys };
+        clientBoard = { symbols: board.symbols, buys: board.buys, cash: board.cash };
         saveClientBoard();
         if (board.sort) applySort(board.sort);
         await refreshClient();
@@ -1327,6 +1390,7 @@
           body: JSON.stringify({
             symbols: board.symbols,
             holdings: holdingsFromBuys(board.buys),
+            cash: board.cash,
           }),
         });
         const body = await response.json().catch(() => ({}));
@@ -1403,10 +1467,62 @@
       }
     });
 
+    async function saveCash() {
+      const input = document.getElementById("cash");
+      const raw = input.value.trim();
+      const cash = raw === "" ? 0 : Number(raw);
+      if (!Number.isFinite(cash) || cash < 0) {
+        setAddMessage("Cash must be 0 or more");
+        input.value = String(boardCash);
+        return;
+      }
+      try {
+        if (pagesMode) {
+          clientBoard.cash = cash;
+          saveClientBoard();
+        } else {
+          const response = await fetch("/api/cash", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cash: cash }),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.error || "Could not save cash");
+        }
+        boardCash = cash;
+        input.value = String(cash);
+        if (latest) render(latest);
+        setAddMessage("");
+      } catch (error) {
+        setAddMessage(error.message);
+        input.value = String(boardCash);
+      }
+    }
+
+    document.getElementById("cash").addEventListener("change", saveCash);
+
+    async function loadCash() {
+      if (pagesMode) {
+        boardCash = finite(clientBoard.cash) ? clientBoard.cash : 0;
+      } else {
+        try {
+          const response = await fetch("/api/board");
+          const body = await response.json();
+          if (finite(body.cash) && body.cash >= 0) boardCash = body.cash;
+        } catch (error) {
+          boardCash = 0;
+        }
+      }
+      document.getElementById("cash").value = String(boardCash);
+      if (latest) render(latest);
+    }
+
     if (pagesMode) {
+      loadCash();
       refreshClient();
       setInterval(refreshClient, 5000);
     } else {
+      loadCash();
       const source = new EventSource("/events");
       source.onmessage = (event) => {
         try {

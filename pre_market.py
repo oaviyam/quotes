@@ -57,10 +57,10 @@ def load_board():
             config = yaml.safe_load(handle) or {}
     except FileNotFoundError:
         logger.error("tickers.yaml not found at %s", YAML_PATH)
-        return [], {}
+        return [], {}, 0.0
     except Exception as exc:
         logger.error("Error reading tickers.yaml: %s", exc)
-        return [], {}
+        return [], {}, 0.0
 
     symbols = []
     for item in config.get("symbols") or []:
@@ -81,8 +81,11 @@ def load_board():
             position = parse_position(value)
             if symbol and position:
                 buys[symbol] = position
+    cash = to_float(config.get("cash"))
+    if cash is None or cash < 0:
+        cash = 0.0
     logger.info("Loaded %s symbols: %s", len(symbols), ", ".join(symbols))
-    return symbols, buys
+    return symbols, buys, cash
 
 
 def parse_position(value):
@@ -107,7 +110,7 @@ def format_buy(price):
     return text
 
 
-def save_board(symbols, buys):
+def save_board(symbols, buys, cash=0.0):
     lines = ["# Stock symbols to track", "symbols:"]
     for symbol in symbols:
         lines.append(f"  - {symbol}")
@@ -121,6 +124,10 @@ def save_board(symbols, buys):
             lines.append(f"    price: {format_buy(position['price'])}")
             if position.get("shares") is not None:
                 lines.append(f"    shares: {format_buy(position['shares'])}")
+    if cash:
+        lines.append("")
+        lines.append("# Cash not invested")
+        lines.append(f"cash: {format_buy(cash)}")
     text = "\n".join(lines) + "\n"
     tmp = YAML_PATH.with_suffix(".yaml.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -280,8 +287,8 @@ def place_close_anchor(history, close, started_at):
     history.insert(0, {"t": started_at, "p": close, "anchor": True})
 
 
-def board_document(symbols, buys):
-    """Ticker list plus the holdings saved for those tickers."""
+def board_document(symbols, buys, cash=0.0):
+    """Ticker list plus the holdings and cash saved for those tickers."""
     holdings = {}
     for symbol in symbols:
         position = buys.get(symbol)
@@ -291,7 +298,7 @@ def board_document(symbols, buys):
         if position.get("shares") is not None:
             item["shares"] = position["shares"]
         holdings[symbol] = item
-    return {"symbols": list(symbols), "holdings": holdings}
+    return {"symbols": list(symbols), "holdings": holdings, "cash": cash or 0.0}
 
 
 def parse_uploaded_position(value):
@@ -338,7 +345,12 @@ def parse_uploaded_board(body):
         if error:
             return None, f"{symbol} {error}"
         buys[symbol] = position
-    return (symbols, buys), None
+    cash = 0.0
+    if body.get("cash") not in (None, ""):
+        cash = to_float(body.get("cash"))
+        if cash is None or cash < 0:
+            return None, "Cash must be 0 or more"
+    return (symbols, buys, cash), None
 
 
 def republish(state):
@@ -381,6 +393,7 @@ def republish(state):
             "interval": state.interval,
             "started_at": state.started_at,
             "server_time": now,
+            "cash": state.cash,
             "quotes": quotes,
         }
     ).encode()
@@ -480,6 +493,7 @@ async def refresh(state, session):
             "interval": state.interval,
             "started_at": state.started_at,
             "server_time": now,
+            "cash": state.cash,
             "quotes": quotes,
         }
     ).encode()
@@ -533,6 +547,7 @@ async def api_quotes(request):
                 "interval": state.interval,
                 "started_at": state.started_at,
                 "server_time": time.time(),
+                "cash": state.cash,
                 "quotes": [],
             }
         ).encode()
@@ -608,7 +623,7 @@ async def add_ticker(request):
     if symbol in state.symbols:
         return json_error(f"{symbol} is already on the board", 409)
     state.symbols.append(symbol)
-    save_board(state.symbols, state.buys)
+    save_board(state.symbols, state.buys, state.cash)
     logger.info("Added %s", symbol)
     return web.json_response({"symbol": symbol, "symbols": state.symbols})
 
@@ -625,7 +640,7 @@ async def delete_ticker(request):
     state.history.pop(symbol, None)
     state.latest.pop(symbol, None)
     state.close_at_start.pop(symbol, None)
-    save_board(state.symbols, state.buys)
+    save_board(state.symbols, state.buys, state.cash)
     logger.info("Removed %s", symbol)
     return web.json_response({"symbol": symbol, "symbols": state.symbols})
 
@@ -660,14 +675,14 @@ async def set_buy(request):
             if shares is None or shares <= 0:
                 return json_error("Share count must be above 0", 400)
         state.buys[symbol] = {"price": price, "shares": shares}
-    save_board(state.symbols, state.buys)
+    save_board(state.symbols, state.buys, state.cash)
     logger.info("Buy for %s set to price %s, shares %s", symbol, price, shares)
     return web.json_response({"symbol": symbol, "buy": price, "shares": shares})
 
 
 async def get_board(request):
     state = request.app["state"]
-    return web.json_response(board_document(state.symbols, state.buys))
+    return web.json_response(board_document(state.symbols, state.buys, state.cash))
 
 
 async def replace_board(request):
@@ -677,7 +692,7 @@ async def replace_board(request):
     parsed, error = parse_uploaded_board(body)
     if error:
         return json_error(error, 400)
-    symbols, buys = parsed
+    symbols, buys, cash = parsed
     state = request.app["state"]
     state.generation += 1
     kept = set(symbols)
@@ -690,16 +705,36 @@ async def replace_board(request):
         state.history.setdefault(symbol, [])
     state.symbols = symbols
     state.buys = buys
-    save_board(state.symbols, state.buys)
+    state.cash = cash
+    save_board(state.symbols, state.buys, state.cash)
     republish(state)
     logger.info("Replaced the board with %s symbols", len(symbols))
-    return web.json_response(board_document(state.symbols, state.buys))
+    return web.json_response(board_document(state.symbols, state.buys, state.cash))
+
+
+async def set_cash(request):
+    body = await read_body(request)
+    if body is None or "cash" not in body:
+        return json_error("Send a cash amount", 400)
+    raw = body.get("cash")
+    if raw is None or raw == "":
+        cash = 0.0
+    else:
+        cash = to_float(raw)
+        if cash is None or cash < 0:
+            return json_error("Cash must be 0 or more", 400)
+    state = request.app["state"]
+    state.cash = cash
+    save_board(state.symbols, state.buys, state.cash)
+    logger.info("Cash set to %s", cash)
+    return web.json_response({"cash": cash})
 
 
 class BoardState:
-    def __init__(self, symbols, buys, interval, page):
+    def __init__(self, symbols, buys, cash, interval, page):
         self.symbols = list(symbols)
         self.buys = dict(buys)
+        self.cash = cash
         self.interval = interval
         self.page = page
         self.history = {symbol: [] for symbol in symbols}
@@ -713,13 +748,14 @@ class BoardState:
         self.task = None
 
 
-def build_app(symbols, buys, interval):
+def build_app(symbols, buys, cash, interval):
     if not PAGE_PATH.is_file():
         raise FileNotFoundError(f"Missing page template: {PAGE_PATH}")
     app = web.Application()
     app["state"] = BoardState(
         symbols,
         buys,
+        cash,
         interval,
         PAGE_PATH.read_text(encoding="utf-8"),
     )
@@ -732,6 +768,7 @@ def build_app(symbols, buys, interval):
             web.put("/api/tickers/{symbol}/buy", set_buy),
             web.get("/api/board", get_board),
             web.put("/api/board", replace_board),
+            web.put("/api/cash", set_cash),
             web.get("/events", events),
             web.get("/favicon.ico", favicon),
         ]
@@ -764,11 +801,11 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    symbols, buys = load_board()
+    symbols, buys, cash = load_board()
     if not symbols:
         logger.error("No symbols to collect. Exiting.")
         return 1
-    app = build_app(symbols, buys, args.interval)
+    app = build_app(symbols, buys, cash, args.interval)
     logger.info(
         "Pre-market board at http://%s:%s  (every %ss, %s symbols)",
         args.host,
