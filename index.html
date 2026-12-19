@@ -50,6 +50,16 @@
       letter-spacing: -0.02em;
     }
 
+    .next-open {
+      margin-left: 8px;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0;
+    }
+
+    .next-open:empty { display: none; }
+
     .portfolio, .holdings {
       margin: 8px 0 0;
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -347,7 +357,7 @@
   <div class="wrap">
     <header>
       <div>
-        <h1 id="board-title">Pre-market</h1>
+        <h1><span id="board-title">Pre-market</span><span id="next-open" class="next-open"></span></h1>
         <label class="cash-label">Cash
           <input id="cash" inputmode="decimal" value="0" aria-label="Cash not invested">
         </label>
@@ -817,6 +827,141 @@
       return "Pre-market";
     }
 
+    function nyParts(date) {
+      const parts = {};
+      for (const part of new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        weekday: "short",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+      }).formatToParts(date)) {
+        if (part.type !== "literal") parts[part.type] = part.value;
+      }
+      return {
+        weekday: parts.weekday,
+        year: Number(parts.year),
+        month: Number(parts.month),
+        day: Number(parts.day),
+        hour: Number(parts.hour),
+        minute: Number(parts.minute),
+      };
+    }
+
+    function instantForNewYork(year, month, day, hour, minute) {
+      let utc = Date.UTC(year, month - 1, day, hour, minute);
+      for (let i = 0; i < 4; i++) {
+        const parts = nyParts(new Date(utc));
+        const seen = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+        const wanted = Date.UTC(year, month - 1, day, hour, minute);
+        utc += wanted - seen;
+      }
+      return new Date(utc);
+    }
+
+    function ymd(year, month, day) {
+      return year + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    }
+
+    function addDays(year, month, day, count) {
+      const date = new Date(Date.UTC(year, month - 1, day + count));
+      return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+    }
+
+    function weekdayUtc(year, month, day) {
+      return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    }
+
+    function nthWeekday(year, month, weekday, nth) {
+      const first = weekdayUtc(year, month, 1);
+      const day = 1 + ((weekday - first + 7) % 7) + (nth - 1) * 7;
+      return { year: year, month: month, day: day };
+    }
+
+    function lastWeekday(year, month, weekday) {
+      const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const last = weekdayUtc(year, month, lastDay);
+      return { year: year, month: month, day: lastDay - ((last - weekday + 7) % 7) };
+    }
+
+    function observedHoliday(year, month, day) {
+      const dow = weekdayUtc(year, month, day);
+      if (dow === 6) return addDays(year, month, day, -1);
+      if (dow === 0) return addDays(year, month, day, 1);
+      return { year: year, month: month, day: day };
+    }
+
+    function easterSunday(year) {
+      const a = year % 19;
+      const b = Math.floor(year / 100);
+      const c = year % 100;
+      const d = Math.floor(b / 4);
+      const e = b % 4;
+      const f = Math.floor((b + 8) / 25);
+      const g = Math.floor((b - f + 1) / 3);
+      const h = (19 * a + b - d - g + 15) % 30;
+      const i = Math.floor(c / 4);
+      const k = c % 4;
+      const l = (32 + 2 * e + 2 * i - h - k) % 7;
+      const m = Math.floor((a + 11 * h + 22 * l) / 451);
+      const month = Math.floor((h + l - 7 * m + 114) / 31);
+      const day = ((h + l - 7 * m + 114) % 31) + 1;
+      return { year: year, month: month, day: day };
+    }
+
+    function marketHolidays(year) {
+      const easter = easterSunday(year);
+      const goodFriday = addDays(easter.year, easter.month, easter.day, -2);
+      const newYear = weekdayUtc(year, 1, 1) === 6
+        ? null
+        : observedHoliday(year, 1, 1);
+      const days = [
+        newYear,
+        nthWeekday(year, 1, 1, 3),
+        nthWeekday(year, 2, 1, 3),
+        goodFriday,
+        lastWeekday(year, 5, 1),
+        observedHoliday(year, 6, 19),
+        observedHoliday(year, 7, 4),
+        nthWeekday(year, 9, 1, 1),
+        nthWeekday(year, 11, 4, 4),
+        observedHoliday(year, 12, 25),
+      ];
+      return new Set(days.filter(Boolean).map((item) => ymd(item.year, item.month, item.day)));
+    }
+
+    function isTradingDay(year, month, day) {
+      const dow = weekdayUtc(year, month, day);
+      if (dow === 0 || dow === 6) return false;
+      return !marketHolidays(year).has(ymd(year, month, day));
+    }
+
+    function nextRegularOpen(now) {
+      const parts = nyParts(now);
+      let day = { year: parts.year, month: parts.month, day: parts.day };
+      const beforeOpen = parts.hour < 9 || (parts.hour === 9 && parts.minute < 30);
+      if (!(beforeOpen && isTradingDay(day.year, day.month, day.day))) {
+        do {
+          day = addDays(day.year, day.month, day.day, 1);
+        } while (!isTradingDay(day.year, day.month, day.day));
+      }
+      return instantForNewYork(day.year, day.month, day.day, 9, 30);
+    }
+
+    function formatNextOpen(date) {
+      return "· opens " + new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(date) + " ET";
+    }
+
     function stocksValue(quotes) {
       let value = 0;
       let count = 0;
@@ -845,7 +990,11 @@
       latest = data;
       const title = boardTitle(data.quotes);
       setText(document.getElementById("board-title"), title);
-      if (document.title !== title) document.title = title;
+      const nextOpen = document.getElementById("next-open");
+      const openNote = title === "Closed" ? formatNextOpen(nextRegularOpen(new Date())) : "";
+      setText(nextOpen, openNote);
+      const tabTitle = openNote ? title + " " + openNote : title;
+      if (document.title !== tabTitle) document.title = tabTitle;
       const baseName = (data.quotes || []).some((quote) => quote.baseline === "open") ? "open" : "close";
       setText(document.getElementById("legend-above"), "Above " + baseName);
       setText(document.getElementById("legend-below"), "Below " + baseName);
