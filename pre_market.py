@@ -390,7 +390,7 @@ def republish(state):
         )
     payload = json.dumps(
         {
-            "interval": state.interval,
+            "interval": quote_interval(state),
             "started_at": state.started_at,
             "server_time": now,
             "cash": state.cash,
@@ -398,6 +398,23 @@ def republish(state):
         }
     ).encode()
     publish(state, payload)
+
+
+CLOSED_INTERVAL = 60.0
+
+
+def quote_interval(state):
+    """Poll every minute once every ticker is known to be closed."""
+    sessions = []
+    for symbol in state.symbols:
+        latest = state.latest.get(symbol) or {}
+        session = latest.get("session")
+        if not session:
+            return state.interval
+        sessions.append(session)
+    if sessions and all(session == "closed" for session in sessions):
+        return max(state.interval, CLOSED_INTERVAL)
+    return state.interval
 
 
 def publish(state, payload):
@@ -490,7 +507,7 @@ async def refresh(state, session):
 
     payload = json.dumps(
         {
-            "interval": state.interval,
+            "interval": quote_interval(state),
             "started_at": state.started_at,
             "server_time": now,
             "cash": state.cash,
@@ -511,7 +528,7 @@ async def poll_forever(state):
             except Exception:
                 logger.exception("Quote refresh failed")
             elapsed = time.monotonic() - started
-            await asyncio.sleep(max(0.0, state.interval - elapsed))
+            await asyncio.sleep(max(0.0, quote_interval(state) - elapsed))
 
 
 async def on_startup(app):
@@ -544,7 +561,7 @@ async def api_quotes(request):
     if snapshot is None:
         snapshot = json.dumps(
             {
-                "interval": state.interval,
+                "interval": quote_interval(state),
                 "started_at": state.started_at,
                 "server_time": time.time(),
                 "cash": state.cash,
