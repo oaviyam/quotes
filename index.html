@@ -408,33 +408,79 @@
     }
 
     @media (max-width: 800px) {
-      .wrap { padding: 12px 10px 28px; }
-      header { flex-direction: column; align-items: stretch; gap: 12px; }
-      .side { align-items: stretch; width: 100%; }
-      .profiles { flex-wrap: wrap; }
-      .profiles label { flex: 1 1 160px; }
-      #profile { max-width: none; flex: 1; }
-      .legend { white-space: normal; }
-      .next-open { display: block; margin: 4px 0 0; }
-      .toolbar { align-items: stretch; }
-      .add-form { flex: 1 1 100%; }
-      #add-symbol { width: auto; flex: 1; }
-      .toolbar button, .toolbar select, .add-form input, .profiles button, .profiles select, #cash {
-        min-height: 40px;
+      .wrap { padding: 8px 8px 16px; }
+      header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+        margin-bottom: 8px;
       }
+      h1 { font-size: 16px; }
+      .next-open { display: inline; margin-left: 6px; font-size: 11px; }
+      .cash-label { margin-top: 2px; }
+      #cash { width: 72px; padding: 2px 6px; min-height: 28px; }
+      .portfolio, .holdings {
+        display: inline-block;
+        margin-top: 2px;
+        font-size: 16px;
+      }
+      .holdings { margin-left: 10px; }
+      #status { margin-top: 2px; font-size: 11px; }
+      .side { align-items: stretch; width: 100%; gap: 4px; }
+      .profiles { flex-wrap: nowrap; gap: 4px; }
+      .profiles label { flex: 1 1 auto; }
+      #profile { max-width: none; flex: 1; min-height: 28px; padding: 2px 6px; }
+      .legend { display: none; }
+      .toolbar { margin-top: 4px; gap: 4px; }
+      .add-form { flex: 1 1 140px; gap: 4px; }
+      #add-symbol { width: auto; flex: 1; min-height: 28px; padding: 2px 6px; }
+      .toolbar button, .toolbar select, .profiles button {
+        min-height: 28px;
+        padding: 2px 8px;
+        font-size: 12px;
+      }
+      .add-message { margin: 0; min-height: 0; }
+      .add-message:empty { display: none; }
       .portfolio-tip {
         left: 0;
         top: calc(100% + 6px);
         transform: none;
       }
-      .body { grid-template-columns: 1fr; gap: 8px; }
-      canvas { height: 88px; }
-      .stats { grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-      .stat.price-stat, .stat.buy-stat { grid-column: 1 / -1; }
-      .company { max-width: 100%; }
-      .title-row { flex-wrap: wrap; }
-      .head { align-items: center; }
-      button.edit-buy, button.danger { min-height: 32px; }
+      .board { gap: 4px; }
+      .card {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px;
+        border-radius: 6px;
+      }
+      .head { margin: 0; align-items: center; }
+      .title-row { flex-wrap: nowrap; gap: 4px; }
+      h2 { font-size: 13px; }
+      .company, .pill { display: none; }
+      .body { display: contents; }
+      canvas { height: 36px; }
+      .note { display: none; }
+      .stats {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0;
+        min-width: 118px;
+        max-width: 132px;
+      }
+      .stats dt, .stats .stat:nth-child(2), .buy-stat > dd, .buy-line { display: none; }
+      .stats dd { font-size: 11px; }
+      .price-value { font-size: 14px; }
+      .pct { margin-left: 4px; }
+      .buy-total { margin: 0; font-size: 11px; }
+      .editor { margin-top: 2px; }
+      button.edit-buy, button.danger {
+        min-height: 0;
+        padding: 1px 5px;
+        font-size: 10px;
+      }
     }
   </style>
 </head>
@@ -807,10 +853,11 @@
       const points = quote.points || [];
       if (!points.length) return;
 
-      const padL = 8;
-      const padR = 8;
-      const padT = 16;
-      const padB = 22;
+      const slim = height < 48;
+      const padL = slim ? 2 : 8;
+      const padR = slim ? 2 : 8;
+      const padT = slim ? 3 : 16;
+      const padB = slim ? 3 : 22;
       const prices = points.map((point) => point.p);
       let min = Math.min(...prices);
       let max = Math.max(...prices);
