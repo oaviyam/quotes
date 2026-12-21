@@ -147,46 +147,56 @@
       width: 18px;
     }
 
-    .board {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 8px;
-    }
-
-    .card {
-      background: var(--card);
+    .board-wrap {
+      overflow-x: auto;
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 8px 10px 8px;
-      min-width: 0;
-      box-shadow: inset 0 3px 0 #3a4254;
+      background: var(--card);
     }
 
-    .card.move-up { box-shadow: inset 0 3px 0 var(--up); }
-    .card.move-down { box-shadow: inset 0 3px 0 var(--down); }
-
-    .head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 8px;
-      margin-bottom: 4px;
+    .board {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 980px;
     }
+
+    .board th, .board td {
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: middle;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    .board th {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: #141924;
+    }
+
+    .board tbody tr:last-child td { border-bottom: 0; }
+
+    .card.move-up td:first-child { box-shadow: inset 3px 0 0 var(--up); }
+    .card.move-down td:first-child { box-shadow: inset 3px 0 0 var(--down); }
 
     h2 {
       margin: 0;
-      font-size: 15px;
+      font-size: 14px;
       letter-spacing: 0.02em;
+      display: inline;
     }
 
     .company {
-      margin: 1px 0 0;
+      margin: 0;
       color: var(--muted);
-      font-size: 11px;
+      font-size: 12px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 420px;
+      max-width: 180px;
     }
 
     .pill {
@@ -210,51 +220,28 @@
       align-items: center;
     }
 
-    .chart-wrap { min-width: 0; }
+    .chart-wrap { min-width: 140px; width: 180px; }
 
     canvas {
       width: 100%;
-      height: 64px;
+      height: 40px;
       display: block;
     }
 
     .note {
-      margin: 6px 0 0;
+      margin: 2px 0 0;
       color: #e0b089;
-      font-size: 12px;
-    }
-
-    .stats {
-      margin: 0;
-      display: grid;
-      grid-template-columns: auto auto auto auto;
-      gap: 2px 16px;
-      align-items: end;
-    }
-
-    .stat.price-stat { grid-column: auto; }
-
-    .stat + .stat { margin-top: 0; }
-
-    dt {
-      margin: 0;
-      color: var(--muted);
       font-size: 11px;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
+      white-space: normal;
     }
 
-    dd {
-      margin: 1px 0 0;
-      color: var(--text);
+    .num, .price-value, .delta-price, .buy-value, .buy-line, .buy-total {
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       font-variant-numeric: tabular-nums;
-      font-size: 13px;
       font-weight: 600;
-      white-space: nowrap;
     }
 
-    .price-value { font-size: 18px; }
+    .price-value { font-size: 15px; }
 
     .follow { color: var(--muted); font-size: 12px; font-family: "Segoe UI", system-ui, sans-serif; font-weight: 500; }
 
@@ -325,7 +312,6 @@
       color: var(--text);
       font-size: 11px;
       padding: 2px 8px;
-      margin-left: auto;
     }
 
     a.ticker-link {
@@ -343,30 +329,29 @@
       font-size: 12px;
     }
 
-    .title-wrap { min-width: 0; flex: 1; }
-
     .title-row {
       display: flex;
       align-items: center;
       gap: 6px;
     }
 
+    .row-actions {
+      display: flex;
+      gap: 4px;
+    }
+
     .actions[hidden] { display: none; }
 
-    .stat.buy-stat { grid-column: auto; }
-
     .buy-line, .buy-total {
-      margin: 2px 0 0;
-      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      margin: 0;
       font-size: 12px;
-      font-weight: 600;
     }
 
     .editor {
       display: flex;
       flex-wrap: wrap;
       gap: 4px;
-      margin-top: 6px;
+      margin-top: 4px;
     }
 
     .editor input { width: 78px; padding: 4px 6px; }
@@ -401,11 +386,6 @@
     }
 
     #profile { max-width: 180px; }
-
-    @media (min-width: 801px) {
-      .body { grid-template-columns: minmax(0, 1fr) minmax(300px, auto); }
-      .stats { min-width: 300px; }
-    }
 
     @media (max-width: 800px) {
       .wrap { padding: 8px 8px 16px; }
@@ -446,36 +426,13 @@
         top: calc(100% + 6px);
         transform: none;
       }
-      .board { gap: 4px; }
-      .card {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        align-items: center;
-        gap: 6px;
-        padding: 3px 8px;
-        border-radius: 6px;
-      }
-      .head { margin: 0; align-items: center; }
-      .title-row { flex-wrap: nowrap; gap: 4px; }
+      .board { min-width: 860px; }
+      .board th, .board td { padding: 4px 6px; }
       h2 { font-size: 13px; }
-      .company, .pill { display: none; }
-      .body { display: contents; }
-      canvas { height: 36px; }
-      .note { display: none; }
-      .stats {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 0;
-        min-width: 118px;
-        max-width: 132px;
-      }
-      .stats dt, .stats .stat:nth-child(2), .buy-stat > dd, .buy-line { display: none; }
-      .stats dd { font-size: 11px; }
-      .price-value { font-size: 14px; }
-      .pct { margin-left: 4px; }
-      .buy-total { margin: 0; font-size: 11px; }
-      .editor { margin-top: 2px; }
+      .company { max-width: 120px; font-size: 11px; }
+      .chart-wrap { width: 110px; min-width: 110px; }
+      canvas { height: 32px; }
+      .price-value { font-size: 13px; }
       button.edit-buy, button.danger {
         min-height: 0;
         padding: 1px 5px;
@@ -525,7 +482,25 @@
         <p class="legend"><span class="swatch up"></span><span id="legend-above">Above close</span><span class="swatch down"></span><span id="legend-below">Below close</span><span class="swatch close"></span><span id="legend-base">Close</span></p>
       </div>
     </header>
-    <main id="board" class="board"></main>
+    <div class="board-wrap">
+      <table class="board">
+        <thead>
+          <tr>
+            <th>Ticker</th>
+            <th>Company</th>
+            <th>Status</th>
+            <th>Chart</th>
+            <th id="price-head">Price</th>
+            <th id="close-head">Close</th>
+            <th>Delta</th>
+            <th>Bought</th>
+            <th>P/L</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="board"></tbody>
+      </table>
+    </div>
   </div>
   <script>
     const UP = "#1fad6b";
@@ -634,9 +609,8 @@
     function ensureCard(symbol) {
       if (cards.has(symbol)) return cards.get(symbol);
 
-      const article = el("article", "card");
-      const head = el("div", "head");
-      const titleWrap = el("div", "title-wrap");
+      const article = el("tr", "card");
+      const tickerCell = el("td");
       const titleRow = el("div", "title-row");
       const title = el("h2");
       title.textContent = symbol;
@@ -647,58 +621,42 @@
       googleLink.title = "Open " + symbol + " on Google";
       googleLink.setAttribute("aria-label", "Open " + symbol + " on Google");
       googleLink.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3.5 3h4V4.5H4.5V12h7.5V9H13.5v4.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm6 0H14v4.5h-1.5V5.56L7.53 10.53 6.47 9.47l4.97-4.97H9.5V3z"/></svg>';
-      const deleteBtn = el("button", "danger");
-      deleteBtn.type = "button";
-      deleteBtn.textContent = "Delete";
-      deleteBtn.setAttribute("aria-label", "Delete " + symbol);
-      const editBtn = el("button", "edit-buy");
-      editBtn.type = "button";
-      editBtn.textContent = "Edit";
-      editBtn.title = "Set the price and how many shares you bought. Leave both blank to follow only.";
-      titleRow.append(title, googleLink, editBtn, deleteBtn);
-      const company = el("p", "company");
-      titleWrap.append(titleRow, company);
-      const pill = el("span", "pill");
-      head.append(titleWrap, pill);
+      titleRow.append(title, googleLink);
+      tickerCell.append(titleRow);
 
-      const body = el("div", "body");
-      const chartWrap = el("div", "chart-wrap");
+      const companyCell = el("td");
+      const company = el("p", "company");
+      companyCell.append(company);
+
+      const statusCell = el("td");
+      const pill = el("span", "pill");
+      statusCell.append(pill);
+
+      const chartCell = el("td", "chart-wrap");
       const canvas = el("canvas");
       canvas.setAttribute("role", "img");
       const note = el("p", "note");
       note.hidden = true;
-      chartWrap.append(canvas, note);
+      chartCell.append(canvas, note);
 
-      const stats = el("dl", "stats");
-      const priceStat = el("div", "stat price-stat");
-      const priceLabel = el("dt");
-      priceLabel.textContent = "Pre-market";
-      const priceValue = el("dd", "price-value");
+      const priceCell = el("td");
+      const priceLabel = document.getElementById("price-head");
+      const priceValue = el("span", "price-value");
       const asof = el("p", "asof");
-      priceStat.append(priceLabel, priceValue, asof);
+      priceCell.append(priceValue, asof);
 
-      const closeStat = el("div", "stat");
-      const closeLabel = el("dt");
-      closeLabel.textContent = "Close";
-      const closeValue = el("dd");
-      closeStat.append(closeLabel, closeValue);
+      const closeCell = el("td", "num");
+      const closeLabel = document.getElementById("close-head");
+      const closeValue = el("span");
+      closeCell.append(closeValue);
 
-      const deltaStat = el("div", "stat");
-      const deltaLabel = el("dt");
-      deltaLabel.textContent = "Delta";
-      const deltaValue = el("dd");
-      const deltaPrice = el("span");
+      const deltaCell = el("td");
+      const deltaPrice = el("span", "delta-price");
       const deltaPct = el("span", "pct");
-      deltaValue.append(deltaPrice, deltaPct);
-      deltaStat.append(deltaLabel, deltaValue);
+      deltaCell.append(deltaPrice, deltaPct);
 
-      const buyStat = el("div", "stat buy-stat");
-      const buyLabel = el("dt");
-      buyLabel.textContent = "Bought";
-      const buyValue = el("dd");
-      const buyLine = el("p", "buy-line");
-      const totalLine = el("p", "buy-total");
-      totalLine.hidden = true;
+      const buyCell = el("td");
+      const buyValue = el("span", "buy-value");
       const editor = el("form", "editor");
       editor.hidden = true;
       const buyInput = el("input");
@@ -717,11 +675,29 @@
       saveBtn.type = "submit";
       saveBtn.textContent = "Save";
       editor.append(buyInput, sharesInput, saveBtn);
-      buyStat.append(buyLabel, buyValue, buyLine, totalLine, editor);
+      buyCell.append(buyValue, editor);
 
-      stats.append(priceStat, closeStat, deltaStat, buyStat);
-      body.append(chartWrap, stats);
-      article.append(head, body);
+      const pnlCell = el("td");
+      const buyLine = el("p", "buy-line");
+      const totalLine = el("p", "buy-total");
+      buyLine.hidden = true;
+      totalLine.hidden = true;
+      pnlCell.append(buyLine, totalLine);
+
+      const actionCell = el("td");
+      const actions = el("div", "row-actions");
+      const deleteBtn = el("button", "danger");
+      deleteBtn.type = "button";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.setAttribute("aria-label", "Delete " + symbol);
+      const editBtn = el("button", "edit-buy");
+      editBtn.type = "button";
+      editBtn.textContent = "Edit";
+      editBtn.title = "Set the price and how many shares you bought. Leave both blank to follow only.";
+      actions.append(editBtn, deleteBtn);
+      actionCell.append(actions);
+
+      article.append(tickerCell, companyCell, statusCell, chartCell, priceCell, closeCell, deltaCell, buyCell, pnlCell, actionCell);
 
       const record = {
         article, company, pill, canvas, note, title, deleteBtn,
@@ -1143,6 +1119,9 @@
       setText(document.getElementById("legend-above"), "Above " + baseName);
       setText(document.getElementById("legend-below"), "Below " + baseName);
       setText(document.getElementById("legend-base"), baseName === "open" ? "Open" : "Close");
+      setText(document.getElementById("close-head"), baseName === "open" ? "Open" : "Close");
+      const firstQuote = (data.quotes || [])[0];
+      if (firstQuote) setText(document.getElementById("price-head"), priceCaption(firstQuote));
       if (finite(data.cash) && document.activeElement !== document.getElementById("cash")) {
         boardCash = data.cash;
         const cashInput = document.getElementById("cash");
