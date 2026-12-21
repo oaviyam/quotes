@@ -426,8 +426,9 @@
         top: calc(100% + 6px);
         transform: none;
       }
-      .board { min-width: 860px; }
+      .board { min-width: 640px; }
       .board th, .board td { padding: 4px 6px; }
+      .col-company, .col-status, .col-close { display: none; }
       h2 { font-size: 13px; }
       .company { max-width: 120px; font-size: 11px; }
       .chart-wrap { width: 110px; min-width: 110px; }
@@ -487,11 +488,11 @@
         <thead>
           <tr>
             <th>Ticker</th>
-            <th>Company</th>
-            <th>Status</th>
+            <th class="col-company">Company</th>
+            <th class="col-status">Status</th>
             <th>Chart</th>
             <th id="price-head">Price</th>
-            <th id="close-head">Close</th>
+            <th id="close-head" class="col-close">Close</th>
             <th>Delta</th>
             <th>Bought</th>
             <th>P/L</th>
@@ -624,11 +625,11 @@
       titleRow.append(title, googleLink);
       tickerCell.append(titleRow);
 
-      const companyCell = el("td");
+      const companyCell = el("td", "col-company");
       const company = el("p", "company");
       companyCell.append(company);
 
-      const statusCell = el("td");
+      const statusCell = el("td", "col-status");
       const pill = el("span", "pill");
       statusCell.append(pill);
 
@@ -645,7 +646,7 @@
       const asof = el("p", "asof");
       priceCell.append(priceValue, asof);
 
-      const closeCell = el("td", "num");
+      const closeCell = el("td", "num col-close");
       const closeLabel = document.getElementById("close-head");
       const closeValue = el("span");
       closeCell.append(closeValue);
