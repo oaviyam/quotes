@@ -270,6 +270,29 @@
 
     .file-input { display: none; }
 
+    .extrade-dialog {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--card);
+      color: var(--text);
+      padding: 16px;
+      width: min(360px, calc(100vw - 24px));
+    }
+    .extrade-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+    .extrade-dialog h2 { display: block; margin: 0 0 8px; font-size: 16px; }
+    .extrade-dialog p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+    .extrade-dialog label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .extrade-dialog input { width: 100%; }
+    .extrade-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    #extrade-error { min-height: 16px; color: #e0b089; }
+
     select {
       font: inherit;
       color: var(--text);
@@ -468,9 +491,27 @@
           </label>
           <button type="button" id="download-board">Download</button>
           <button type="button" id="upload-board">Upload</button>
+          <button type="button" id="load-extrade">Load from Extrade</button>
           <input id="upload-file" class="file-input" type="file" accept="application/json,.json" aria-label="Board file">
         </div>
         <p id="add-message" class="add-message"></p>
+        <dialog id="extrade-dialog" class="extrade-dialog">
+          <form id="extrade-form">
+            <h2>Load from Extrade</h2>
+            <p>Read-only login to Extrade. The password is not saved. This login can sign out another Extrade session.</p>
+            <label>Username
+              <input id="extrade-user" name="username" autocomplete="username" required>
+            </label>
+            <label>Password
+              <input id="extrade-pass" name="password" type="password" autocomplete="current-password" required>
+            </label>
+            <p id="extrade-error" class="add-message"></p>
+            <div class="extrade-actions">
+              <button type="button" id="extrade-cancel">Cancel</button>
+              <button type="submit" id="extrade-load">Load</button>
+            </div>
+          </form>
+        </dialog>
       </div>
       <div class="side">
         <div class="profiles">
@@ -1917,6 +1958,237 @@
     sortSelect.addEventListener("change", () => {
       localStorage.setItem("pre-market-sort", sortSelect.value);
       if (latest) render(latest);
+    });
+
+    const XNES_API = "https://extradepro.xnes.co.il/api";
+    const extradeDialog = document.getElementById("extrade-dialog");
+    const extradeForm = document.getElementById("extrade-form");
+    const extradeUser = document.getElementById("extrade-user");
+    const extradePass = document.getElementById("extrade-pass");
+    const extradeError = document.getElementById("extrade-error");
+    const savedExtradeUser = localStorage.getItem("pre-market-extrade-user");
+    if (savedExtradeUser) extradeUser.value = savedExtradeUser;
+
+    function asList(value) {
+      if (!value) return [];
+      return Array.isArray(value) ? value : [value];
+    }
+
+    function equityKey(value) {
+      return String(value || "").replace(/^0+/, "") || "0";
+    }
+
+    async function xnesRequest(path, options) {
+      const headers = { Accept: "application/json" };
+      if (options && options.session) headers.session = options.session;
+      if (options && options.body !== undefined) headers["Content-Type"] = "application/json";
+      const response = await fetch(XNES_API + path, {
+        method: (options && options.method) || "GET",
+        headers: headers,
+        body: options && options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (data && data.Exception) {
+        throw new Error(data.Exception.Message || "Extrade request failed");
+      }
+      if (!response.ok) throw new Error("Extrade request failed");
+      return data;
+    }
+
+    function securityIndex(meta) {
+      const index = {};
+      for (const item of asList(meta && meta.Security)) {
+        const keys = [item.Key, item.EquityNumber, item["-Key"], item.equityNumber];
+        for (const key of keys) {
+          if (key !== undefined && key !== null && key !== "") index[equityKey(key)] = item;
+        }
+      }
+      return index;
+    }
+
+    function parseExtradePortfolio(payload) {
+      const view = payload.View || payload;
+      const account = view.Account || {};
+      const balances = asList(account.AccountPosition && account.AccountPosition.Balance);
+      const securities = securityIndex(view.Meta || payload.Meta);
+      const holdings = [];
+      const skipped = [];
+      for (const row of balances) {
+        const shares = Number(row.OnlineNV != null ? row.OnlineNV : row.MorningNV);
+        if (!Number.isFinite(shares) || shares === 0) continue;
+        const security = securities[equityKey(row.EquityNumber)] || {};
+        const symbol = String(security.EngSymbol || security.Symbol || row.EngSymbol || row.Symbol || "")
+          .trim()
+          .toUpperCase();
+        const price = Number(row.AveragePrice);
+        const name = security.EngName || security.HebName || symbol || String(row.EquityNumber || "holding");
+        if (!SYMBOL_RE.test(symbol) || !Number.isFinite(price) || price <= 0 || shares < 0) {
+          skipped.push(name);
+          continue;
+        }
+        holdings.push({ symbol: symbol, price: price, shares: shares });
+      }
+      return { holdings: holdings, skipped: skipped, account: account };
+    }
+
+    function buyingPowerCash(account) {
+      const amount = Number(account && account.OnlineBuyingPower);
+      if (!Number.isFinite(amount)) return null;
+      const currency = String((account && account.CurrencyCode) || "ILS").toUpperCase();
+      return { amount: amount, currency: currency === "NIS" ? "ILS" : currency };
+    }
+
+    async function cashInUsd(account) {
+      const cash = buyingPowerCash(account);
+      if (!cash) return null;
+      if (cash.currency === "USD") return Math.max(0, cash.amount);
+      const response = await fetch("https://open.er-api.com/v6/latest/USD");
+      const body = await response.json().catch(() => ({}));
+      const rate = body && body.rates ? Number(body.rates[cash.currency]) : NaN;
+      if (!response.ok || !Number.isFinite(rate) || rate <= 0) {
+        throw new Error("Could not convert cash to USD");
+      }
+      return Math.max(0, cash.amount / rate);
+    }
+
+    async function readExtradePortfolio(username, password) {
+      const login = await xnesRequest("/v2/json2/login", {
+        method: "POST",
+        body: { Login: { User: username, Password: password } },
+      });
+      let session = login.Login && login.Login.SessionKey;
+      if (!session) throw new Error("Extrade did not return a session");
+      const accountsBody = await xnesRequest("/v2/json2/accounts?top=10", { session: session });
+      const accounts = asList(accountsBody.UserAccounts && accountsBody.UserAccounts.UserAccount);
+      if (!accounts.length) throw new Error("Extrade returned no account");
+      const accountKey = accounts[0]["-key"] || accounts[0].key;
+      if (!accountKey) throw new Error("Extrade account is missing");
+      const init = await xnesRequest("/v2/json2/account/init?account=" + encodeURIComponent(accountKey), {
+        method: "POST",
+        session: session,
+      });
+      if (init.Init && init.Init.SessionKey) session = init.Init.SessionKey;
+      const fields = "EngName,EngSymbol,HebName,HebSymbol,Symbol,ExpirationDate,ItemType,StockType,IsEtf,IsForeign";
+      const balances = await xnesRequest(
+        "/v2/json2/account/view/balances?account=" + encodeURIComponent(accountKey)
+          + "&fields=" + fields + "&currency=USD",
+        { session: session }
+      );
+      const portfolio = parseExtradePortfolio(balances);
+      try {
+        const ilsBalances = await xnesRequest(
+          "/v2/json2/account/view/balances?account=" + encodeURIComponent(accountKey)
+            + "&fields=" + fields + "&currency=ILS",
+          { session: session }
+        );
+        const ilsAccount = ((ilsBalances.View || ilsBalances).Account) || {};
+        if (buyingPowerCash(ilsAccount)) portfolio.account = ilsAccount;
+      } catch (error) {
+        portfolio.cashError = error.message || "Could not read buying power";
+      }
+      return portfolio;
+    }
+
+    async function applyImportedBoard(symbols, buys, cash) {
+      boardCash = cash;
+      document.getElementById("cash").value = String(boardCash);
+      if (pagesMode) {
+        const kept = new Set(symbols);
+        for (const symbol of Object.keys(clientHistory)) {
+          if (kept.has(symbol)) continue;
+          delete clientHistory[symbol];
+          delete clientLatest[symbol];
+          delete clientOpens[symbol];
+        }
+        clientBoard = { symbols: symbols, buys: buys, cash: cash };
+        saveClientBoard();
+        await refreshClient();
+      } else {
+        const response = await fetch("/api/board", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            symbols: symbols,
+            holdings: holdingsFromBuys(buys),
+            cash: cash,
+          }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || "Could not save the board");
+        paintUploaded({ symbols: symbols, buys: buys, cash: cash });
+      }
+    }
+
+    async function loadExtradePortfolio(username, password) {
+      const portfolio = await readExtradePortfolio(username, password);
+      const current = await currentBoardFile();
+      const symbols = current.symbols.slice();
+      const buys = {};
+      for (const symbol of symbols) {
+        const position = current.holdings[symbol];
+        if (!position) continue;
+        buys[symbol] = { price: position.price, shares: position.shares || null };
+      }
+      for (const holding of portfolio.holdings) {
+        if (!symbols.includes(holding.symbol)) symbols.push(holding.symbol);
+        buys[holding.symbol] = { price: holding.price, shares: holding.shares };
+      }
+      let cash = finite(current.cash) ? current.cash : 0;
+      let cashNote = "";
+      try {
+        const converted = await cashInUsd(portfolio.account);
+        if (converted !== null) {
+          cash = converted;
+          const source = buyingPowerCash(portfolio.account);
+          cashNote = source && source.currency !== "USD"
+            ? " Cash $" + cash.toFixed(2) + " from " + source.amount.toLocaleString("en-US") + " " + source.currency + "."
+            : " Cash $" + cash.toFixed(2) + ".";
+        } else {
+          portfolio.skipped.push("cash");
+        }
+      } catch (error) {
+        portfolio.skipped.push("cash");
+      }
+      await applyImportedBoard(symbols, buys, cash);
+      const loaded = portfolio.holdings.length;
+      let message = "Loaded " + loaded + (loaded === 1 ? " holding" : " holdings") + "." + cashNote;
+      if (portfolio.skipped.length) message += " Skipped " + portfolio.skipped.join(", ") + ".";
+      return message;
+    }
+
+    document.getElementById("load-extrade").addEventListener("click", () => {
+      extradeError.textContent = "";
+      extradePass.value = "";
+      extradeDialog.showModal();
+      extradeUser.focus();
+    });
+    document.getElementById("extrade-cancel").addEventListener("click", () => {
+      extradePass.value = "";
+      extradeDialog.close();
+    });
+    extradeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const username = extradeUser.value.trim();
+      const password = extradePass.value;
+      if (!username || !password) {
+        extradeError.textContent = "Enter the Extrade username and password";
+        return;
+      }
+      const loadBtn = document.getElementById("extrade-load");
+      loadBtn.disabled = true;
+      extradeError.textContent = "Loading…";
+      try {
+        const message = await loadExtradePortfolio(username, password);
+        localStorage.setItem("pre-market-extrade-user", username);
+        extradePass.value = "";
+        extradeDialog.close();
+        setAddMessage(message);
+      } catch (error) {
+        extradeError.textContent = error.message || "Could not load the portfolio";
+      } finally {
+        loadBtn.disabled = false;
+        extradePass.value = "";
+      }
     });
 
     document.getElementById("download-board").addEventListener("click", async () => {
